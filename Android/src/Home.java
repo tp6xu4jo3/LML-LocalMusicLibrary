@@ -1,0 +1,448 @@
+package local.lml.player;
+
+import android.app.Activity;
+import android.content.*;
+import android.graphics.*;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.webkit.*;
+import android.widget.Toast;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+public class Home extends Activity {
+
+  static volatile Library library;
+  static final ExecutorService io = Executors.newSingleThreadExecutor();
+  final Handler handler = new Handler(Looper.getMainLooper());
+  SharedPreferences prefs;
+  WebView web;
+  boolean loaded, active, saving, wants, displayed, screenOn;
+  int generation, ticks;
+  volatile Spectrum spectrum;
+
+  static final String BASE = "https://lml.invalid/";
+  final BroadcastReceiver receiver = new BroadcastReceiver() {
+    public void onReceive(Context c, Intent i) {
+      String a = i.getAction();
+      if (Intent.ACTION_POWER_DISCONNECTED.equals(a)) {
+        if (active) reload();
+        return;
+      }
+      screenOn = !Intent.ACTION_SCREEN_OFF.equals(a);
+      visibility();
+    }
+  };
+
+  public void onCreate(Bundle state) {
+    super.onCreate(state);
+    prefs = getSharedPreferences("local", 0);
+    web = new WebView(this);
+    web.setBackgroundColor(0xff0a0b0e);
+    android.widget.FrameLayout container = new android.widget.FrameLayout(this);
+    container.setBackgroundColor(0xff0a0b0e);
+    container.setOnApplyWindowInsetsListener((v, i) -> {
+      Insets e = i.getInsets(
+        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime()
+      );
+      v.setPadding(e.left, e.top, e.right, e.bottom);
+      return WindowInsets.CONSUMED;
+    });
+    container.addView(web);
+    setContentView(container);
+    WebSettings s = web.getSettings();
+    s.setJavaScriptEnabled(true);
+    s.setAllowFileAccess(false);
+    s.setAllowContentAccess(false);
+    s.setBlockNetworkLoads(true);
+    web.addJavascriptInterface(new Bridge(), "LML");
+    web.setWebViewClient(
+      new WebViewClient() {
+        public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+          return true;
+        }
+
+        public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+          Uri u = r.getUrl();
+          String path = u.getPath();
+          try {
+            if (
+              u.toString().startsWith(BASE) &&
+              path.matches("/(index[.]html|desktop[.]css|mobile[.]css|shared[.]js|motion[.]js|mobile[.]js)")
+            ) return new WebResourceResponse(
+              path.endsWith("js")
+                ? "application/javascript"
+                : path.endsWith("css") ? "text/css" : "text/html",
+              "UTF-8",
+              getAssets().open(path.substring(1))
+            );
+            Library lib = library;
+            if (lib != null && u.toString().startsWith(BASE) && path.matches("/Covers/[0-9a-f]{64}[.]jpg")) {
+              Uri image = lib.docs.get(path.substring(1));
+              if (image != null) return new WebResourceResponse(
+                "image/jpeg",
+                null,
+                getContentResolver().openInputStream(image)
+              );
+            }
+          } catch (Exception ignored) {}
+          return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
+        }
+
+        public void onPageFinished(WebView v, String url) {
+          loaded = true;
+          displayed = false;
+          visibility();
+          reload();
+        }
+      }
+    );
+    web.loadUrl(BASE + "index.html");
+    IntentFilter f = new IntentFilter(Intent.ACTION_POWER_DISCONNECTED);
+    f.addAction(Intent.ACTION_SCREEN_OFF);
+    f.addAction(Intent.ACTION_SCREEN_ON);
+    if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, f, RECEIVER_NOT_EXPORTED);
+    else registerReceiver(receiver, f);
+  }
+
+  void js(String code) {
+    if (loaded && !isDestroyed()) web.evaluateJavascript(code, null);
+  }
+
+  void message(String s) {
+    Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+  }
+
+  void intro(String s) {
+    displayed = false;
+    js("intro(" + JSONObject.quote(s) + ")");
+  }
+
+  public void onResume() {
+    super.onResume();
+    active = true;
+    screenOn = getSystemService(PowerManager.class).isInteractive();
+    visibility();
+    if (loaded) reload();
+  }
+
+  public void onPause() {
+    active = false;
+    visibility();
+    super.onPause();
+  }
+
+  public void onDestroy() {
+    generation++;
+    unregisterReceiver(receiver);
+    stopSpectrum();
+    handler.removeCallbacks(tick);
+    loaded = false;
+    web.destroy();
+    super.onDestroy();
+  }
+
+  public void onBackPressed() {
+    if (!loaded) {
+      moveTaskToBack(true);
+      return;
+    }
+    web.evaluateJavascript("back()", v -> {
+      if (!"true".equals(v)) moveTaskToBack(true);
+    });
+  }
+
+  void visibility() {
+    handler.removeCallbacks(tick);
+    if (active && screenOn) {
+      web.onResume();
+      js("focusMotion(true)");
+      if (loaded) handler.post(tick);
+    } else {
+      stopSpectrum();
+      js("focusMotion(false)");
+      web.onPause();
+    }
+  }
+
+  void stopSpectrum() {
+    Spectrum old = spectrum;
+    spectrum = null;
+    if (old != null) old.close();
+  }
+
+  void analyze(Playback p) {
+    if (!active || !screenOn || !wants || p == null || !p.playing || !p.ready) {
+      stopSpectrum();
+      return;
+    }
+    Uri uri = p.lib.song(p.id());
+    if (uri == null) {
+      stopSpectrum();
+      return;
+    }
+    if (
+      spectrum != null && (!uri.equals(spectrum.uri) || Math.abs(spectrum.position() - p.position()) > 180)
+    ) stopSpectrum();
+    if (spectrum == null) spectrum = new Spectrum(this, uri, p.position());
+    else spectrum.sync(p.position());
+  }
+
+  final Runnable tick = new Runnable() {
+    public void run() {
+      if (!active || !screenOn || !loaded) return;
+      Playback p = Playback.instance;
+      analyze(p);
+      if (displayed) {
+        String id = p == null ? prefs.getString("song", "") : p.id();
+        js(
+          "statusUpdate(" +
+          JSONObject.quote(id) +
+          "," +
+          (p != null && p.playing) +
+          "," +
+          (p == null ? prefs.getInt("offset", 0) : p.position()) +
+          "," +
+          (p == null ? 0 : p.duration()) +
+          "," +
+          (p != null && p.shuffle) +
+          "," +
+          (p == null ? 0 : p.repeat) +
+          ")"
+        );
+      }
+      if (p != null && p.playing && ++ticks % 50 == 0) p.remember();
+      handler.postDelayed(this, 200);
+    }
+  };
+
+  void reload() {
+    if (saving || !loaded) return;
+    String path = prefs.getString("tree", null);
+    if (path == null) {
+      intro("請先在電腦同步，再選擇手機的 Music / LML 資料夾。");
+      return;
+    }
+    int token = ++generation;
+    io.execute(() -> {
+      try {
+        Library next = new Library(getApplicationContext(), Uri.parse(path));
+        runOnUiThread(() -> {
+          if (isDestroyed() || generation != token || saving) return;
+          boolean same =
+            library != null &&
+            Objects.equals(library.base, next.base) &&
+            Objects.equals(library.edit, next.edit);
+          if (!same || !displayed) {
+            library = next;
+            Playback service = Playback.instance;
+            if (service != null && service.id() != null) {
+              if (next.tracks.containsKey(service.id())) {
+                String current = service.id();
+                service.order.retain(next.tracks.keySet());
+                service.index = service.queue.indexOf(current);
+                service.lib = next;
+                service.update();
+              } else stopService(new Intent(this, Playback.class));
+            }
+            render();
+          }
+        });
+      } catch (Exception e) {
+        runOnUiThread(() -> {
+          if (token == generation) intro("讀取失敗。" + e.getMessage());
+        });
+      }
+    });
+  }
+
+  void render() {
+    displayed = true;
+    int latest = library.installed;
+    for (String k : library.docs.keySet()) if (k.matches("Updates/LML-[0-9]{1,9}[.]apk")) latest = Math.max(
+      latest,
+      Integer.parseInt(k.replaceAll("[^0-9]", ""))
+    );
+    js("receive(" + library.db.toString() + "," + library.installed + "," + latest + ")");
+  }
+
+  interface Change {
+    void apply() throws Exception;
+  }
+
+  void change(Change fn) {
+    if (saving) return;
+    saving = true;
+    generation++;
+    getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+    Library lib = library;
+    io.execute(() -> {
+      String error = null;
+      try {
+        fn.apply();
+        lib.save();
+      } catch (Exception e) {
+        error = "未能儲存。" + e.getMessage();
+      }
+      String failure = error;
+      runOnUiThread(() -> {
+        saving = false;
+        if (isDestroyed()) return;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        if (failure != null) {
+          message(failure);
+          displayed = false;
+          reload();
+        } else render();
+      });
+    });
+  }
+
+  public void onActivityResult(int req, int result, Intent data) {
+    super.onActivityResult(req, result, data);
+    if (result != RESULT_OK || data == null) return;
+    Uri u = data.getData();
+    if (req == 1) {
+      try {
+        getContentResolver().takePersistableUriPermission(u, data.getFlags() & 3);
+        prefs.edit().putString("tree", u.toString()).apply();
+        displayed = false;
+      } catch (Exception e) {
+        message("請重新授權");
+      }
+    }
+  }
+
+  void preset(JSONObject data) throws Exception {
+    String type = data.getString("type"), id = data.getString("id");
+    if (!type.equals("artist") && !type.equals("albums")) throw new IOException("封面類別錯誤");
+    byte[] bytes = android.util.Base64.decode(data.getString("jpeg"), android.util.Base64.DEFAULT);
+    String name = Library.hash(bytes) + ".jpg";
+    if (!library.docs.containsKey("Covers/" + name)) library.write("Covers/" + name, bytes, "image/jpeg");
+    if (type.equals("artist")) library.db.getJSONObject("artistCovers").put(id, name);
+    else {
+      JSONArray records = library.db.getJSONArray(type);
+      for (int j = 0; j < records.length(); j++) {
+        JSONObject o = records.getJSONObject(j);
+        if (id.equals(o.getString("id"))) {
+          o.put("cover", name);
+          return;
+        }
+      }
+      throw new IOException("找不到專輯");
+    }
+  }
+
+  final class Bridge {
+
+    @JavascriptInterface
+    public String frame() {
+      Spectrum spec = spectrum;
+      return spec == null ? "" : spec.frame;
+    }
+
+    @JavascriptInterface
+    public void visual(boolean value) {
+      runOnUiThread(() -> {
+        wants = value;
+        analyze(Playback.instance);
+      });
+    }
+
+    @JavascriptInterface
+    public void send(String action, String data) {
+      runOnUiThread(() -> {
+        try {
+          if (!isDestroyed() && !saving) command(action, new JSONObject(data));
+        } catch (Exception e) {
+          message("操作未完成。" + e.getMessage());
+        }
+      });
+    }
+  }
+
+  void command(String key, JSONObject data) throws Exception {
+    if (key.equals("choose")) {
+      startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(67), 1);
+      return;
+    }
+    if (key.equals("reload")) {
+      displayed = false;
+      reload();
+      return;
+    }
+    if (library == null) return;
+    Playback p = Playback.instance;
+    switch (key) {
+      case "play":
+        ArrayList<String> ids = new ArrayList<>();
+        JSONArray list = data.getJSONArray("ids");
+        for (int i = 0; i < list.length(); i++) {
+          String id = list.getString(i);
+          if (library.tracks.containsKey(id)) ids.add(id);
+        }
+        if (ids.isEmpty()) return;
+        int index = Math.max(0, ids.indexOf(data.optString("id")));
+        int offset = data.optBoolean("resume") && ids.get(index).equals(prefs.getString("song", ""))
+          ? prefs.getInt("offset", 0)
+          : 0;
+        ArrayList<String> order = new ArrayList<>();
+        JSONArray pending = data.optJSONArray("order");
+        if (pending != null) for (int n = 0; n < pending.length(); n++) order.add(pending.getString(n));
+        startForegroundService(
+          new Intent(this, Playback.class)
+            .setAction("start")
+            .putStringArrayListExtra("queue", ids)
+            .putStringArrayListExtra("order", order)
+            .putExtra("index", index)
+            .putExtra("offset", offset)
+            .putExtra("shuffle", data.optBoolean("shuffle"))
+            .putExtra("repeat", data.optInt("repeat"))
+        );
+        break;
+      case "queue":
+        js("showQueue(" + (p == null ? "null" : new JSONArray(p.queue).toString()) + ")");
+        break;
+      case "jump":
+        if (p != null) p.jump(data.getString("id"));
+        break;
+      case "preset":
+        change(() -> preset(data));
+        break;
+      case "save":
+        change(() -> {
+          for (String name : new String[] { "playlists", "albums" }) if (data.has(name)) library.db.put(
+            name,
+            data.getJSONArray(name)
+          );
+        });
+        break;
+      default:
+        if (p == null) return;
+        switch (key) {
+          case "toggle":
+            p.toggle();
+            break;
+          case "next":
+            p.step(1);
+            break;
+          case "prev":
+            p.step(-1);
+            break;
+          case "seek":
+            p.seek(data.getInt("ms"));
+            stopSpectrum();
+            break;
+          case "shuffle":
+            p.toggleShuffle();
+            break;
+          case "repeat":
+            p.repeat = (p.repeat + 1) % 3;
+            break;
+        }
+    }
+  }
+}

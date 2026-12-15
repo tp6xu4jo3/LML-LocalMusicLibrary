@@ -1,0 +1,171 @@
+package local.lml.player;
+
+import android.content.*;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import java.io.*;
+import java.security.MessageDigest;
+import java.util.*;
+import org.json.*;
+
+final class Library {
+
+  final ContentResolver resolver;
+  final Uri tree;
+  final Map<String, Uri> docs = new HashMap<>();
+  final Map<String, JSONObject> tracks = new LinkedHashMap<>();
+  final Map<String, String> covers = new HashMap<>();
+  JSONObject root, db;
+  String base, edit;
+  int installed;
+
+  Library(Context ctx, Uri tree) throws Exception {
+    this.tree = tree;
+    resolver = ctx.getContentResolver();
+    installed = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionCode;
+    String id = DocumentsContract.getTreeDocumentId(tree);
+    if (!id.endsWith(":Music/LML")) throw new IOException("請選擇內部儲存空間的 Music/LML");
+    list("", id);
+    for (String dir : new String[] { "State", "Audio", "Covers", "Updates" }) {
+      if (!docs.containsKey(dir)) throw new IOException("請先在電腦完成同步");
+      list(dir + "/", DocumentsContract.getDocumentId(docs.get(dir)));
+    }
+    root = latest("pc");
+    if (root == null) throw new IOException("請等待電腦完成第一次同步");
+    JSONObject phone = latest("edit");
+    db = root.getJSONObject("library");
+    if (phone != null && phone.getJSONObject("library").optLong("modified") > db.optLong("modified")) {
+      JSONObject changes = phone.getJSONObject("library");
+      for (String key : new String[] { "modified", "albums", "playlists", "artistCovers" }) db.put(
+        key,
+        changes.get(key)
+      );
+    }
+    JSONArray songs = db.getJSONArray("tracks");
+    for (int i = 0; i < songs.length(); i++) {
+      JSONObject t = songs.getJSONObject(i);
+      tracks.put(t.getString("id"), t);
+    }
+    rebuildCovers();
+    String marker = "State/installed-" + installed + ".txt";
+    if (!docs.containsKey(marker)) write(marker, new byte[] { 49 }, "text/plain");
+  }
+
+  void rebuildCovers() {
+    covers.clear();
+    JSONArray albums = db.optJSONArray("albums");
+    for (int i = 0; i < albums.length(); i++) {
+      JSONObject a = albums.optJSONObject(i);
+      JSONArray entries = a.optJSONArray("entries");
+      for (int j = 0; j < entries.length(); j++) covers.put(
+        entries.optJSONObject(j).optString("trackId"),
+        a.optString("cover", "")
+      );
+    }
+  }
+
+  Uri song(String id) {
+    return docs.get(root.optJSONObject("files").optString(id));
+  }
+
+  Uri cover(JSONObject t) {
+    String id = t.optString("id"), key = t.optString("cover", "");
+    if (key.isEmpty() || key.equals("null")) key = covers.getOrDefault(id, "");
+    if (key.isEmpty() || key.equals("null")) key = db
+      .optJSONObject("artistCovers")
+      .optString(t.optString("artist"), "");
+    return docs.get("Covers/" + key);
+  }
+
+  void list(String prefix, String id) throws Exception {
+    Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
+    try (
+      Cursor c = resolver.query(children, new String[] { "document_id", "_display_name" }, null, null, null)
+    ) {
+      if (c == null) throw new IOException("無法讀取手機資料夾");
+      while (c.moveToNext()) docs.put(
+        prefix + c.getString(1),
+        DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))
+      );
+    }
+  }
+
+  static String hash(byte[] bytes) throws Exception {
+    StringBuilder result = new StringBuilder();
+    for (byte b : MessageDigest.getInstance("SHA-256").digest(bytes)) result.append(
+      String.format(Locale.US, "%02x", b & 255)
+    );
+    return result.toString();
+  }
+
+  byte[] read(Uri uri) throws Exception {
+    try (
+      InputStream in = resolver.openInputStream(uri);
+      ByteArrayOutputStream out = new ByteArrayOutputStream()
+    ) {
+      byte[] block = new byte[32768];
+      int n;
+      while ((n = in.read(block)) != -1) {
+        out.write(block, 0, n);
+        if (out.size() > 16000000) throw new IOException("資料過大");
+      }
+      return out.toByteArray();
+    }
+  }
+
+  JSONObject latest(String kind) throws Exception {
+    TreeSet<String> names = new TreeSet<>(docs.keySet());
+    for (String key : names.descendingSet()) if (
+      key.matches("State/" + kind + "-[0-9]{13}-[a-f0-9]{64}[.]json")
+    ) {
+      byte[] b = read(docs.get(key));
+      if (!key.endsWith(hash(b) + ".json")) continue;
+      if (kind.equals("pc")) base = key;
+      else edit = key;
+      return new JSONObject(new String(b, "UTF-8"));
+    }
+    return null;
+  }
+
+  void write(String path, byte[] data, String type) throws Exception {
+    int slash = path.indexOf('/');
+    Uri target = DocumentsContract.createDocument(
+      resolver,
+      docs.get(path.substring(0, slash)),
+      type,
+      path.substring(slash + 1)
+    );
+    if (target == null) throw new IOException("請重新授權 Music/LML");
+    try (OutputStream out = resolver.openOutputStream(target, "wt")) {
+      out.write(data);
+    }
+    if (!Arrays.equals(data, read(target))) throw new IOException("手機寫入驗證失敗");
+    docs.put(path, target);
+  }
+
+  void save() throws Exception {
+    String last = base, old = edit;
+    list("State/", DocumentsContract.getDocumentId(docs.get("State")));
+    latest("pc");
+    latest("edit");
+    if (!Objects.equals(base, last) || !Objects.equals(edit, old)) throw new IOException(
+      "資料已同步，請重新編輯"
+    );
+    long now = Math.max(System.currentTimeMillis(), db.optLong("modified") + 1);
+    db.put("modified", now);
+    byte[] b = root.toString().getBytes("UTF-8");
+    edit = "State/edit-" + now + "-" + hash(b) + ".json";
+    write(edit, b, "application/json");
+    int kept = 0;
+    for (String name : new TreeSet<>(docs.keySet()).descendingSet()) if (
+      name.matches("State/edit-[0-9]{13}-[a-f0-9]{64}[.]json") && ++kept > 3
+    ) {
+      try {
+        DocumentsContract.deleteDocument(resolver, docs.get(name));
+        docs.remove(name);
+      } catch (Exception ignored) {}
+    }
+    rebuildCovers();
+  }
+}

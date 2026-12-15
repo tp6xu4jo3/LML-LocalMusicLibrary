@@ -1,0 +1,752 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Diagnostics;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Runtime.InteropServices;
+using System.Drawing;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+class Boot
+{
+    [DllImport("kernel32.dll")]
+    static extern bool SetDllDirectory(string path);
+    [DllImport("user32.dll")]
+    static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")]
+    static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    internal static void EnableDpi()
+    {
+        try
+        {
+            if (SetProcessDpiAwarenessContext(new IntPtr(-4)))
+                return;
+        }
+        catch (EntryPointNotFoundException)
+        {
+        }
+        SetProcessDPIAware();
+    }
+    [STAThread]
+    static void Main()
+    {
+        Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
+        SetDllDirectory(Path.GetFullPath("LML.app"));
+        AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
+        {
+            var f = "LML.app/" + new System.Reflection.AssemblyName(e.Name).Name + ".dll";
+            return File.Exists(f) ? System.Reflection.Assembly.LoadFrom(Path.GetFullPath(f)) : null;
+        };
+        EnableDpi();
+        Application.EnableVisualStyles();
+        using (var mutex = new System.Threading.Mutex(false, "Local\\LML_Desktop_01"))
+        {
+            if (!mutex.WaitOne(0))
+                return;
+            Application.Run(new Player());
+        }
+    }
+}
+partial class Player : Form
+{
+    WebView2 view = new WebView2();
+    CoreWebView2 web;
+    const string url = "https://lml.local/LML.app/ui/index.html";
+    bool busy;
+    static string tools = Path.GetFullPath("LML.app/tools");
+    static string data = Path.GetFullPath("LML.app/data");
+    static JavaScriptSerializer Json
+    {
+        get {
+            return new JavaScriptSerializer { MaxJsonLength = 16000000 };
+        }
+    }
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr h, int msg, int w, int l);
+    [DllImport("user32.dll")]
+    static extern IntPtr MonitorFromPoint(Point point, uint flags);
+    [DllImport("shcore.dll")]
+    static extern int GetDpiForMonitor(IntPtr monitor, int kind, out uint x, out uint y);
+    [StructLayout(LayoutKind.Sequential)]
+    struct Limits
+    {
+        public Point reserved, maxSize, maxPosition, minTrack, maxTrack;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct DpiRect
+    {
+        public int left, top, right, bottom;
+    }
+    static double ScaleAt(Rectangle area)
+    {
+        uint x, y;
+        try
+        {
+            if (GetDpiForMonitor(MonitorFromPoint(new Point(area.Left + 1, area.Top + 1), 2), 0, out x,
+                                 out y) == 0)
+                return x / 96d;
+        }
+        catch (EntryPointNotFoundException)
+        {
+        }
+        catch (DllNotFoundException)
+        {
+        }
+        return 1;
+    }
+    internal static Rectangle Centered(Rectangle area)
+    {
+        double z = ScaleAt(area);
+        int w = Math.Min((int)(1320 * z), area.Width), h = Math.Min((int)(920 * z), area.Height);
+        return new Rectangle(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h);
+    }
+    internal void ToggleMax()
+    {
+        if (mini)
+            return;
+        WindowState =
+            WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+    }
+    bool mini, wasMaximized;
+    Rectangle savedBounds;
+    class MiniPosition
+    {
+        public string screen { get; set; }
+        public double x { get; set; }
+        public double y { get; set; }
+    }
+    MiniPosition lastMini;
+    string MiniPath
+    {
+        get {
+            return Path.Combine(data, "mini-position.json");
+        }
+    }
+    void RememberMini()
+    {
+        if (!mini || WindowState != FormWindowState.Normal)
+            return;
+        var screen = Screen.FromHandle(Handle);
+        var area = screen.WorkingArea;
+        lastMini = new MiniPosition {
+            screen = screen.DeviceName,
+            x = Math.Min(1, Math.Max(0, (Left - area.Left) / (double)Math.Max(1, area.Width - Width))),
+            y = Math.Min(1, Math.Max(0, (Top - area.Top) / (double)Math.Max(1, area.Height - Height)))
+        };
+        try
+        {
+            File.WriteAllText(MiniPath, Json.Serialize(lastMini));
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+    Rectangle MiniBounds(Rectangle area, Rectangle before)
+    {
+        var p = lastMini;
+        var screen = p == null ? null : Screen.AllScreens.FirstOrDefault(s => s.DeviceName == p.screen);
+        if (screen != null)
+            area = screen.WorkingArea;
+        int side = MiniSide(area);
+        int x = before.Left + (before.Width - side) / 2, y = before.Top + (before.Height - side) / 2;
+        if (screen != null && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1)
+        {
+            x = area.Left + (int)Math.Round(p.x * (area.Width - side));
+            y = area.Top + (int)Math.Round(p.y * (area.Height - side));
+        }
+        return new Rectangle(Math.Max(area.Left, Math.Min(area.Right - side, x)),
+                             Math.Max(area.Top, Math.Min(area.Bottom - side, y)), side, side);
+    }
+    static int MiniSide(Rectangle area)
+    {
+        return Math.Min(Math.Min(area.Width, area.Height),
+                        (int)Math.Round(Math.Sqrt(800 * 550 / 4d) * ScaleAt(area)));
+    }
+    void RoundMini()
+    {
+        int w = ClientSize.Width, h = ClientSize.Height, d = Math.Max(2, w / 7);
+        if (w < d || h < d)
+            return;
+        using (var path = new System.Drawing.Drawing2D.GraphicsPath())
+        {
+            path.AddArc(0, 0, d, d, 180, 90);
+            path.AddArc(w - d, 0, d, d, 270, 90);
+            path.AddArc(w - d, h - d, d, d, 0, 90);
+            path.AddArc(0, h - d, d, d, 90, 90);
+            path.CloseFigure();
+            Region = new Region(path);
+        }
+    }
+    void ToggleMini()
+    {
+        var area = Screen.FromHandle(Handle).WorkingArea;
+        if (!mini)
+        {
+            var before = Bounds;
+            wasMaximized = WindowState == FormWindowState.Maximized;
+            if (wasMaximized)
+                WindowState = FormWindowState.Normal;
+            savedBounds = Bounds;
+            mini = true;
+            Padding = Padding.Empty;
+            Bounds = MiniBounds(area, before);
+            RoundMini();
+            TopMost = true;
+        }
+        else
+        {
+            RememberMini();
+            TopMost = false;
+            mini = false;
+            Region = null;
+            Padding = new Padding(4);
+            Bounds = Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(savedBounds)) ? savedBounds
+                                                                                           : Centered(area);
+            if (wasMaximized)
+                WindowState = FormWindowState.Maximized;
+        }
+        Post(new { mini });
+    }
+    public Player()
+    {
+        Directory.CreateDirectory(data);
+        if (File.Exists(MiniPath))
+        {
+            try
+            {
+                lastMini = Json.Deserialize<MiniPosition>(File.ReadAllText(MiniPath));
+            }
+            catch (Exception)
+            {
+                lastMini = null;
+            }
+        }
+        ResizeEnd += (s, e) => RememberMini();
+        Resize += (s, e) =>
+        {
+            if (mini && WindowState == FormWindowState.Minimized)
+                Post(new { miniMinimized = true });
+        };
+        FormClosing += (s, e) => RememberMini();
+        Text = "LML";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = view.DefaultBackgroundColor = Color.FromArgb(10, 11, 14);
+        Bounds = Centered(Screen.FromPoint(Cursor.Position).WorkingArea);
+        Padding = new Padding(4);
+        view.Dock = DockStyle.Fill;
+        Controls.Add(view);
+        Shown += async (s, e) =>
+        {
+            try
+            {
+                var env = await CoreWebView2Environment.CreateAsync(
+                    null, data + "/profile",
+                    new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required"));
+                await view.EnsureCoreWebView2Async(env);
+                web = view.CoreWebView2;
+                web.Settings.AreDefaultContextMenusEnabled = false;
+                web.Settings.AreDevToolsEnabled = false;
+                web.Settings.IsZoomControlEnabled = false;
+                web.SetVirtualHostNameToFolderMapping("lml.local", Directory.GetCurrentDirectory(),
+                                                      CoreWebView2HostResourceAccessKind.Deny);
+                web.NavigationStarting += (a, b) => b.Cancel = b.Uri != url;
+                web.NewWindowRequested += (a, b) => b.Handled = true;
+                WatchPhone();
+                web.WebMessageReceived += async (a, b) =>
+                {
+                    if (b.Source == url)
+                        try
+                        {
+                            await HandleMsg(Json.Deserialize<Dictionary<string, string>>(b.WebMessageAsJson));
+                        }
+                        catch (Exception ex)
+                        {
+                            Post(new { error = ex.Message });
+                        }
+                };
+                web.Navigate(url);
+            }
+            catch (Exception err)
+            {
+                File.WriteAllText(data + "/startup.log", err.ToString());
+                MessageBox.Show(err.Message);
+                Close();
+            }
+        };
+        FormClosing += (s, e) =>
+        {
+            if ((busy || syncing))
+            {
+                e.Cancel = true;
+                Post(new { error = "請等待下載或同步完成後再關閉" });
+            }
+        };
+    }
+    protected override void WndProc(ref Message m)
+    {
+        if (mini && m.Msg == 0x112 && (m.WParam.ToInt32() & 0xfff0) == 0xf030)
+            return;
+        base.WndProc(ref m);
+        if (m.Msg == 0x24 && m.LParam != IntPtr.Zero)
+        {
+            // Windows expects maximized position relative to this monitor, including taskbar insets.
+            var screen = Screen.FromHandle(m.HWnd);
+            var area = screen.WorkingArea;
+            var bounds = screen.Bounds;
+            var limits = (Limits)Marshal.PtrToStructure(m.LParam, typeof(Limits));
+            limits.maxPosition = new Point(area.Left - bounds.Left, area.Top - bounds.Top);
+            limits.maxSize = new Point(area.Width, area.Height);
+            double scale = ScaleAt(area);
+            limits.minTrack = new Point(Math.Min(area.Width, (int)(800 * scale)),
+                                        Math.Min(area.Height, (int)(550 * scale)));
+            if (mini)
+            {
+                int side = MiniSide(area);
+                limits.minTrack = limits.maxTrack = limits.maxSize = new Point(side, side);
+            }
+            Marshal.StructureToPtr(limits, m.LParam, false);
+            m.Result = IntPtr.Zero;
+        }
+        if (m.Msg == 0x02E0 && WindowState == FormWindowState.Normal && m.LParam != IntPtr.Zero)
+        {
+            var r = (DpiRect)Marshal.PtrToStructure(m.LParam, typeof(DpiRect));
+            if (mini)
+            {
+                int side = MiniSide(
+                    Screen.FromRectangle(Rectangle.FromLTRB(r.left, r.top, r.right, r.bottom)).WorkingArea);
+                Bounds = new Rectangle(r.left, r.top, side, side);
+                RoundMini();
+            }
+            else
+                Bounds = Rectangle.FromLTRB(r.left, r.top, r.right, r.bottom);
+        }
+        if (!mini && m.Msg == 132 && WindowState == FormWindowState.Normal)
+        {
+            var p = PointToClient(Cursor.Position);
+            int x = p.X < 5 ? 1 : p.X >= Width - 5 ? 2 : 0, y = p.Y < 5 ? 1 : p.Y >= Height - 5 ? 2 : 0;
+            if (x + y > 0)
+                m.Result = (IntPtr)(y == 0 ? 9 + x : y == 1 ? 12 + x : 15 + x);
+        }
+    }
+    void Post(object o)
+    {
+        if (!IsDisposed && web != null)
+            web.PostWebMessageAsJson(Json.Serialize(o));
+    }
+    static string Q(string s)
+    {
+        return "\"" + s.Replace("\"", "") + "\"";
+    }
+    static string MissingTools(params string[] names)
+    {
+        return string.Join(", ", names.Select(n => n + ".exe")
+                                      .Where(file => !File.Exists(Path.Combine(tools, file))));
+    }
+    static ProcessStartInfo Tool(string name, string args)
+    {
+        return new ProcessStartInfo(Path.Combine(tools, name + ".exe"),
+                                    args) { UseShellExecute = false, CreateNoWindow = true,
+                                            RedirectStandardOutput = true,
+                                            StandardOutputEncoding = Encoding.UTF8 };
+    }
+    static string Rel(string path)
+    {
+        return path.Substring(Directory.GetCurrentDirectory().Length + 1).Replace('\\', '/');
+    }
+    System.Threading.SemaphoreSlim gate = new System.Threading.SemaphoreSlim(1);
+    async Task RefreshLibrary()
+    {
+        await gate.WaitAsync();
+        try
+        {
+            Post(await Task.Run(() => Scan()));
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+    async Task HandleMsg(Dictionary<string, string> m)
+    {
+        if (syncing && !new[] { "min", "max", "close", "drag", "decode" }.Contains(m["cmd"]))
+            return;
+        switch (m["cmd"])
+        {
+        case "deferPhone":
+            connected = false;
+            break;
+        case "restoreSync":
+            if (!busy && RestoreShared())
+            {
+                await RefreshLibrary();
+                Post(new { notice = "已還原管理資料，下次接線時會同步至手機" });
+            }
+            break;
+        case "sync":
+            if (!busy)
+                await StartSync(m.ContainsKey("auto") && m["auto"] == "1", m.ContainsKey("automatic"));
+            else
+                Post(new { syncEnd = "請等待下載完成，測試模式無法連接手機" });
+            break;
+        case "drag":
+            ReleaseCapture();
+            SendMessage(Handle, 161, 2, 0);
+            break;
+        case "min":
+            WindowState = FormWindowState.Minimized;
+            break;
+        case "max":
+            ToggleMax();
+            break;
+        case "close":
+            Close();
+            break;
+        case "mini":
+            ToggleMini();
+            break;
+        case "scan":
+            if (mini)
+                Post(new { mini });
+            await RefreshLibrary();
+            break;
+        case "save":
+            if (m.ContainsKey("uploadId"))
+            {
+                SaveLists(m["value"], m["uploadId"], m["image"]);
+                await RefreshLibrary();
+                Post(new { notice = "播放清單封面已更新" });
+            }
+            else
+                SaveLists(m["value"]);
+            break;
+        case "batchTracks":
+            if (busy)
+                throw new Exception("請等待下載完成");
+            string batchError = null;
+            try
+            {
+                BatchTracks(m["mode"], m["value"]);
+            }
+            catch (Exception ex)
+            {
+                batchError = ex.Message;
+            }
+            await RefreshLibrary();
+            if (batchError != null)
+            {
+                Post(new { error = batchError });
+                break;
+            }
+            Post(new { notice = m["mode"] == "delete" ? "所選音源已移至資源回收筒" : "已更新歌曲名稱" });
+            break;
+        case "decode":
+            string original = m["file"];
+            if (!allowed.Contains(original))
+                return;
+            string output = await Task.Run(() => Decode(original));
+            Post(new { original, output });
+            break;
+        case "editSong":
+            EditTrack(m["id"], m["title"], m["artist"]);
+            await RefreshLibrary();
+            Post(new { notice = "已更新歌曲資料" });
+            break;
+        case "deleteSource":
+            if (busy)
+                throw new Exception("請先等候下載完成");
+            RemoveSource(m["id"]);
+            await RefreshLibrary();
+            Post(new { notice = "音源已移至資源回收筒" });
+            break;
+        case "deleteAlbum":
+            if (busy)
+                throw new Exception("請先等候下載完成");
+            string albumError = null;
+            try
+            {
+                RemoveAlbum(m["id"], m["mode"], Json.Deserialize<string[]>(m["tracks"]));
+            }
+            catch (Exception ex)
+            {
+                albumError = ex.Message;
+            }
+            await RefreshLibrary();
+            if (albumError != null)
+            {
+                Post(new { error = albumError });
+                break;
+            }
+            Post(new { notice = m["mode"] == "album" ? "已刪除專輯，所有音源均已保留"
+                                                     : "已刪除專輯，音源已移至資源回收筒" });
+            break;
+        case "cover":
+            byte[] bytes = Convert.FromBase64String(m["image"]);
+            using (var stream = new MemoryStream(bytes)) using (var img =
+                                                                    Image.FromStream(stream, true, true))
+            {
+                if (img.Width > 1600 || img.Height > 1600)
+                    throw new Exception("圖片尺寸過大");
+                SetCover(m["folder"], bytes, m["kind"]);
+            }
+            await RefreshLibrary();
+            Post(new { coverSaved = true });
+            break;
+        case "download":
+            if (busy)
+                return;
+            busy = true;
+            try
+            {
+                var results = new List<Result>();
+                var errors = new DownloadErrors(m["kind"] != "Singles");
+                string failure = null;
+                try
+                {
+                    await Task.Run(() => Download(m["link"], m["format"], m["kind"], m["folder"], m["target"],
+                                                  m["artist"], results, errors));
+                }
+                catch (Exception ex)
+                {
+                    failure = ex.Message;
+                }
+                await RefreshLibrary();
+                Post(new { done = true, failure, results, skipped = errors.Count, total = errors.total,
+                           position = errors.position, kind = m["kind"] });
+            }
+            catch (Exception ex)
+            {
+                Post(new { failure = ex.Message });
+            }
+            finally
+            {
+                busy = false;
+            }
+            break;
+        }
+    }
+    static readonly object decodeLock = new object();
+    static string Decode(string file)
+    {
+        lock (decodeLock)
+        {
+            string key = file + File.GetLastWriteTimeUtc(file).Ticks;
+            string hash = BitConverter
+                              .ToString(System.Security.Cryptography.SHA256.Create().ComputeHash(
+                                  Encoding.UTF8.GetBytes(key)))
+                              .Replace("-", "");
+            var dir = Directory.CreateDirectory(data + "/audio");
+            string output = Path.Combine(dir.FullName, hash + ".flac");
+            if (!File.Exists(output))
+            {
+                foreach (var old in dir.GetFiles("*.flac").OrderByDescending(x => x.LastWriteTimeUtc).Skip(3))
+                {
+                    try
+                    {
+                        old.Delete();
+                    }
+                    catch (IOException)
+                    {
+                    }
+                }
+                string temp = output + ".tmp";
+                using (var p = Process.Start(Tool(
+                           "ffmpeg", "-v error -y -nostdin -protocol_whitelist file -i " +
+                                         Q(Path.GetFullPath(file)) + " -vn -c:a flac -f flac " + Q(temp))))
+                {
+                    p.WaitForExit();
+                    if (p.ExitCode != 0)
+                        throw new Exception("音訊解碼失敗");
+                }
+                File.Move(temp, output);
+            }
+            return Rel(output);
+        }
+    }
+    static string CheckedDir(string path)
+    {
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new Exception("不支援捷徑資料夾");
+        return path;
+    }
+    static string Clean(string name)
+    {
+        var clean =
+            new string(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '＿' : c).ToArray())
+                .Trim()
+                .TrimEnd('.', ' ');
+        if (clean.Length > 70)
+            clean = clean.Substring(0, 70).TrimEnd('.', ' ');
+        if (clean.Length == 0)
+            throw new Exception("請輸入有效的名稱");
+        if (System.Text.RegularExpressions.Regex.IsMatch(
+                clean, @"^(CON|PRN|AUX|NUL|COM\d|LPT\d)(\.|$)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            clean = "_" + clean;
+        return clean;
+    }
+    class DownloadErrors
+    {
+        readonly bool batch;
+        readonly HashSet<string> skipped = new HashSet<string>();
+        string last = "", other = "";
+        public volatile int Count;
+        public int position, total;
+        public bool Advance(string line)
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(
+                line, @"^(?:\[download\] Downloading item |LMLPOS:)(\d+)(?: of |/)(\d+)");
+            int n, max;
+            if (!match.Success || !int.TryParse(match.Groups[1].Value, out n) ||
+                !int.TryParse(match.Groups[2].Value, out max) || n < 1 || max < n)
+                return false;
+            position = n;
+            total = max;
+            return true;
+        }
+        public DownloadErrors(bool multiple)
+        {
+            batch = multiple;
+        }
+        public void Read(string text)
+        {
+            if (String.IsNullOrWhiteSpace(text))
+                return;
+            text = text.Trim();
+            last = text;
+            if (!text.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase))
+            {
+                if (other == "ERROR:")
+                    other = text;
+                return;
+            }
+            if (batch &&
+                System.Text.RegularExpressions.Regex.IsMatch(
+                    text,
+                    @"(?i)\bpremium\b|members[- ]only|only available to (?:this channel.s )?(?:paid )?members|join this channel to get access|available to this channel.s members|付費會員|付费会员|僅限會員|仅限会员|メンバー限定"))
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(
+                    text, @"(?i)\[youtube(?:\:[^\]]+)?\]\s+([\w-]{11}):");
+                skipped.Add(match.Success ? match.Groups[1].Value : text);
+                Count = skipped.Count;
+            }
+            else
+                other = text;
+        }
+        public string Failure(int exitCode, int imported)
+        {
+            if (other != "")
+                return other;
+            if (Count > 0 && (exitCode == 0 || exitCode == 1))
+                return null;
+            if (exitCode == 0 && imported > 0)
+                return null;
+            return last == "" ? "下載未完成，請檢查網路及連結" : last;
+        }
+    }
+    void Progress(DownloadErrors errors, int added, string status)
+    {
+        var update =
+            new { status, position = errors.position, total = errors.total, added, skipped = errors.Count };
+        if (!IsDisposed)
+            BeginInvoke((Action)(() => Post(update)));
+    }
+    void Download(string link, string fmt, string kind, string folder, string target, string albumArtist,
+                  List<Result> results, DownloadErrors errors)
+    {
+        Uri u;
+        var missing = MissingTools("yt-dlp", "ffmpeg", "ffprobe", "deno");
+        if (missing.Length != 0)
+            throw new Exception("下載前請先將 " + missing + " 放入 LML.app/tools");
+        if (!Uri.TryCreate(link, UriKind.Absolute, out u) || u.Scheme != "https" ||
+            !(u.Host == "youtu.be" || u.Host == "youtube.com" || u.Host.EndsWith(".youtube.com")) ||
+            link.Contains("\""))
+            throw new Exception("請貼上 YouTube Music 或 YouTube 的 HTTPS 連結");
+        if (!"best mp3 m4a opus wav flac aac alac vorbis".Split(' ').Contains(fmt))
+            throw new Exception("格式不支援");
+        if (!new[] { "Albums", "Playlists", "Singles" }.Contains(kind))
+            throw new Exception("無效分類");
+        if (kind == "Singles" && ReuseSingle(u, results, albumArtist))
+            return;
+        if (kind == "Singles")
+            errors.position = errors.total = 1;
+        string stage =
+            Directory.CreateDirectory(Path.Combine(data, "incoming", Guid.NewGuid().ToString("N"))).FullName;
+        string field = kind == "Albums" ? "playlist_title,album,title" : "playlist_title,title";
+        string report = "after_move:LML:%(filepath)j\t%(" + field +
+                        ")j\t%(playlist_index)03d\t%(id)j\t%(title)j\t%(artist,uploader)j";
+        string args =
+            "--ignore-config --no-overwrites --windows-filenames --newline --encoding utf-8 --no-warnings --js-runtimes " +
+            Q("deno:" + tools + "\\deno.exe") + " --ffmpeg-location " + Q(tools) + " -P " + Q(stage) +
+            " -o \"%(title).130B [%(id)s].%(ext)s\" -f bestaudio --no-simulate --progress --print " +
+            Q(report) +
+            (kind == "Singles" ? " --no-playlist --playlist-items 1"
+                               : " --yes-playlist --no-abort-on-error") +
+            " -- " + Q(u.AbsoluteUri);
+        args = "--print " + Q("before_dl:LMLPOS:%(playlist_index)s/%(playlist_count,n_entries)s") +
+               " --no-quiet " + args;
+        var psi = Tool("yt-dlp", args);
+        psi.RedirectStandardError = true;
+        psi.StandardErrorEncoding = Encoding.UTF8;
+        using (var p = new Process { StartInfo = psi })
+        {
+            string importError = null;
+            p.ErrorDataReceived += (s, e) => errors.Read(e.Data);
+            p.Start();
+            p.BeginErrorReadLine();
+            string line;
+            while ((line = p.StandardOutput.ReadLine()) != null)
+            {
+                if (errors.Advance(line))
+                {
+                    Progress(errors, results.Count, "正在取得音訊");
+                    continue;
+                }
+                if (line.StartsWith("LML:"))
+                {
+                    var parts = line.Substring(4).Split('\t');
+                    try
+                    {
+                        if (parts.Length != 6)
+                            throw new Exception("無法辨識下載資訊");
+                        var info =
+                            parts.Select((x, i) => i == 2 || x == "NA" ? x : Json.Deserialize<string>(x))
+                                .ToArray();
+                        Progress(errors, results.Count, "正在匯入音樂庫");
+                        var result = Import(stage, kind, folder, target, fmt, info, albumArtist);
+                        if (kind != "Singles")
+                            target = result.collection;
+                        results.Add(result);
+                        Progress(errors, results.Count, "已匯入音樂庫");
+                    }
+                    catch (Exception ex)
+                    {
+                        importError = ex.Message;
+                    }
+                    continue;
+                }
+                var percent =
+                    System.Text.RegularExpressions.Regex.Match(line, @"^\[download\]\s+(\d+(?:\.\d+)?%)");
+                if (percent.Success)
+                    Progress(errors, results.Count, "下載中 " + percent.Groups[1].Value);
+            }
+            p.WaitForExit();
+            if (!Directory.EnumerateFileSystemEntries(stage).Any())
+                Directory.Delete(stage);
+            string failure = importError ?? errors.Failure(p.ExitCode, results.Count);
+            if (failure != null)
+                throw new Exception(failure);
+        }
+    }
+}

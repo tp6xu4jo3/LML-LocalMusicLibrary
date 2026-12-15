@@ -1,0 +1,304 @@
+package local.lml.player;
+
+import android.app.*;
+import android.content.*;
+import android.media.*;
+import android.media.session.*;
+import android.os.*;
+import android.widget.Toast;
+import java.util.*;
+import org.json.*;
+
+public class Playback extends Service {
+
+  static Playback instance;
+  MediaSession session;
+  AudioManager audio;
+  AudioFocusRequest focus;
+  MediaPlayer player;
+  Library lib;
+  final PlayOrder order = new PlayOrder();
+  final List<String> queue = order.queue;
+  int index, repeat;
+  boolean shuffle, ready, playing, resume;
+
+  String id() {
+    return queue.isEmpty() ? null : queue.get(index);
+  }
+
+  int position() {
+    return ready ? player.getCurrentPosition() : 0;
+  }
+
+  int duration() {
+    return ready ? Math.max(1, player.getDuration()) : 1;
+  }
+
+  final BroadcastReceiver noisy = new BroadcastReceiver() {
+    public void onReceive(Context c, Intent i) {
+      pause();
+    }
+  };
+
+  public IBinder onBind(Intent i) {
+    return null;
+  }
+
+  public void onCreate() {
+    instance = this;
+    getSystemService(NotificationManager.class).createNotificationChannel(
+      new NotificationChannel("player", "音樂播放", NotificationManager.IMPORTANCE_LOW)
+    );
+    audio = getSystemService(AudioManager.class);
+    focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+      .setAudioAttributes(attributes())
+      .setOnAudioFocusChangeListener(change -> {
+        if (change == AudioManager.AUDIOFOCUS_GAIN) {
+          if (resume) play();
+        } else {
+          boolean was = playing;
+          pause();
+          resume = was && change != AudioManager.AUDIOFOCUS_LOSS;
+        }
+      })
+      .build();
+    session = new MediaSession(this, "LML");
+    session.setCallback(
+      new MediaSession.Callback() {
+        public void onPlay() {
+          play();
+        }
+
+        public void onPause() {
+          pause();
+        }
+
+        public void onSkipToNext() {
+          step(1);
+        }
+
+        public void onSkipToPrevious() {
+          step(-1);
+        }
+
+        public void onSeekTo(long pos) {
+          seek((int) pos);
+        }
+
+        public void onStop() {
+          pause();
+          stopSelf();
+        }
+      }
+    );
+    if (Build.VERSION.SDK_INT >= 33) registerReceiver(
+      noisy,
+      new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+      RECEIVER_NOT_EXPORTED
+    );
+    else registerReceiver(noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+  }
+
+  AudioAttributes attributes() {
+    return new AudioAttributes.Builder()
+      .setUsage(AudioAttributes.USAGE_MEDIA)
+      .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+      .build();
+  }
+
+  public int onStartCommand(Intent i, int flags, int start) {
+    if (i == null) return START_NOT_STICKY;
+    String a = i.getAction();
+    if ("start".equals(a)) {
+      shuffle = i.getBooleanExtra("shuffle", false);
+      repeat = i.getIntExtra("repeat", 0);
+      lib = Home.library;
+      index = order.start(
+        i.getStringArrayListExtra("queue"),
+        i.getIntExtra("index", 0),
+        shuffle,
+        i.getStringArrayListExtra("order")
+      );
+      load(i.getIntExtra("offset", 0));
+    } else if ("toggle".equals(a)) toggle();
+    else if ("next".equals(a)) step(1);
+    else if ("prev".equals(a)) step(-1);
+    return START_NOT_STICKY;
+  }
+
+  void load(int offset) {
+    if (player != null) player.release();
+    ready = playing = resume = false;
+    player = new MediaPlayer();
+    session.setActive(true);
+    update();
+    try {
+      player.setAudioAttributes(attributes());
+      player.setDataSource(this, lib.song(id()));
+      player.setOnPreparedListener(p -> {
+        ready = true;
+        if (offset > 0) p.seekTo(offset);
+        play();
+      });
+      player.setOnCompletionListener(p -> {
+        if (repeat == 2) {
+          p.seekTo(0);
+          play();
+        } else if (index + 1 == queue.size() && repeat == 0) {
+          pause();
+          seek(0);
+        } else step(1);
+      });
+      player.setOnErrorListener((p, w, e) -> {
+        failed();
+        return true;
+      });
+      player.prepareAsync();
+    } catch (Exception e) {
+      failed();
+    }
+  }
+
+  void failed() {
+    ready = playing = false;
+    Toast.makeText(this, "音檔無法播放，請重新同步或確認格式", Toast.LENGTH_LONG).show();
+    stopSelf();
+  }
+
+  void toggleShuffle() {
+    if (queue.isEmpty()) return;
+    shuffle = !shuffle;
+    index = order.switchMode(id(), shuffle);
+  }
+
+  void jump(String target) {
+    int n = queue.indexOf(target);
+    if (n < 0) return;
+    index = n;
+    load(0);
+  }
+
+  void step(int d) {
+    if (queue.isEmpty()) return;
+
+    index = Math.floorMod(index + d, queue.size());
+    load(0);
+  }
+
+  void seek(int ms) {
+    if (ready) {
+      player.seekTo(ms);
+      update();
+    }
+  }
+
+  void toggle() {
+    if (playing) pause();
+    else play();
+  }
+
+  void play() {
+    resume = false;
+    if (!ready) return;
+    update();
+    if (audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+      player.start();
+      playing = true;
+      update();
+    } else Toast.makeText(this, "目前無法取得播放權限", Toast.LENGTH_SHORT).show();
+  }
+
+  void pause() {
+    resume = false;
+    if (!ready) return;
+    if (playing) player.pause();
+    playing = false;
+    update();
+    remember();
+    stopForeground(STOP_FOREGROUND_DETACH);
+  }
+
+  void remember() {
+    if (ready) getSharedPreferences("local", 0)
+      .edit()
+      .putString("song", id())
+      .putInt("offset", position())
+      .apply();
+  }
+
+  Notification.Action button(String name, int icon, String text) {
+    return new Notification.Action.Builder(
+      icon,
+      text,
+      PendingIntent.getService(
+        this,
+        0,
+        new Intent(this, Playback.class).setAction(name),
+        PendingIntent.FLAG_IMMUTABLE
+      )
+    ).build();
+  }
+
+  void update() {
+    JSONObject t = lib.tracks.get(id());
+    if (t == null) return;
+    String title = t.optString("title"), artist = t.optString("artist");
+    session.setMetadata(
+      new MediaMetadata.Builder()
+        .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+        .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+        .putLong(MediaMetadata.METADATA_KEY_DURATION, duration())
+        .build()
+    );
+    int state = !ready
+      ? PlaybackState.STATE_BUFFERING
+      : playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
+    session.setPlaybackState(
+      new PlaybackState.Builder()
+        .setState(state, position(), playing ? 1 : 0)
+        .setActions(
+          PlaybackState.ACTION_PLAY |
+          PlaybackState.ACTION_PAUSE |
+          PlaybackState.ACTION_SKIP_TO_NEXT |
+          PlaybackState.ACTION_SKIP_TO_PREVIOUS |
+          PlaybackState.ACTION_PLAY_PAUSE |
+          PlaybackState.ACTION_SEEK_TO
+        )
+        .build()
+    );
+    Notification n = new Notification.Builder(this, "player")
+      .setSmallIcon(android.R.drawable.ic_media_play)
+      .setContentTitle(title)
+      .setContentText(artist)
+      .setContentIntent(
+        PendingIntent.getActivity(this, 0, new Intent(this, Home.class), PendingIntent.FLAG_IMMUTABLE)
+      )
+      .setStyle(
+        new Notification.MediaStyle()
+          .setMediaSession(session.getSessionToken())
+          .setShowActionsInCompactView(0, 1, 2)
+      )
+      .addAction(button("prev", android.R.drawable.ic_media_previous, "上一首"))
+      .addAction(
+        button(
+          "toggle",
+          playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+          playing ? "暫停" : "播放"
+        )
+      )
+      .addAction(button("next", android.R.drawable.ic_media_next, "下一首"))
+      .setOnlyAlertOnce(true)
+      .build();
+    startForeground(1, n);
+  }
+
+  public void onDestroy() {
+    remember();
+    instance = null;
+    unregisterReceiver(noisy);
+    audio.abandonAudioFocusRequest(focus);
+    session.release();
+    if (player != null) player.release();
+    super.onDestroy();
+  }
+}

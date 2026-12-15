@@ -1,0 +1,115 @@
+'use strict'
+chrome.webview.addEventListener('message', onHostMessage)
+let phoneRunning = false
+function syncPhone(automatic = false) {
+  if (busy || phoneRunning || (automatic && modal.open)) return
+  phoneRunning = true
+  dialog('手機同步', '<p id="syncText">正在連接手機…</p><progress id="syncProgress"></progress>')
+  send('sync', { auto: localStorage.syncAuto === '1' ? '1' : '0', ...(automatic ? { automatic: '1' } : {}) })
+}
+// Close dialogs only through their explicit controls, including during sync.
+modal.addEventListener('cancel', (e) => e.preventDefault())
+function onHostMessage({ data: d }) {
+  if (d.miniMinimized) {
+    hideMiniControls()
+    return
+  }
+  if (d.autoPhone) {
+    if (localStorage.syncAuto === '1' && !phoneRunning) {
+      if (busy || modal.open) send('deferPhone')
+      else syncPhone(true)
+    }
+    return
+  }
+  if (d.syncText) {
+    if ($('#syncText')) {
+      $('#syncText').textContent = d.syncText
+      $('#syncProgress').value = d.percent / 100
+    }
+    $('.phone span').textContent = d.percent + '%'
+    return
+  }
+  if (d.syncEnd) {
+    phoneRunning = false
+    $('.phone span').textContent = '同步'
+    dialog(
+      '手機同步',
+      '<p style="white-space:pre-line">' +
+        esc(d.syncEnd) +
+        '</p><button class="pill" data-a="dismiss">關閉</button>',
+    )
+    return
+  }
+  if (typeof d.mini === 'boolean') {
+    closeMenu()
+    document.activeElement?.blur()
+    hideMiniControls()
+    mini.hidden = !d.mini
+    document.body.classList.toggle('inMini', d.mini)
+    return
+  }
+  if (d.notice) return toast(d.notice)
+  if (d.coverSaved) return toast('封面已更新')
+  if (d.done) {
+    const result = d.results?.[0]
+    if (result) {
+      if (d.kind === 'Playlists')
+        go(
+          'list',
+          lists.findIndex((l) => l.id === result.collection),
+        )
+      else if (d.kind === 'Albums')
+        go(
+          'album',
+          albums.findIndex((a) => a.id === result.collection),
+        )
+      else {
+        go('allSongs')
+        const index = shown.findIndex((t) => t.file === result.id)
+        page.querySelector('.songGrid')?.children[index]?.scrollIntoView({ block: 'center' })
+      }
+      if (!d.failure && $('#status') && modal.open) modal.close()
+    }
+  }
+  if (d.output) {
+    if (current?.source === d.original) {
+      audio.src = src(d.output)
+      audio.play().catch(() => toast('音訊解碼失敗'))
+    }
+    return
+  }
+  if (d.library) {
+    if (modal.open && modal.querySelector('[data-a=erase],[data-a=confirmAlbum]')) modal.close()
+    return library(d)
+  }
+  if (d.error) {
+    modal.close()
+    return toast(d.error)
+  }
+  if (d.done || d.failure) {
+    busy = false
+    batchLabel = ''
+    downloadState = downloadSummary(d)
+    if ($('#status') && modal.open) {
+      $('dialog fieldset').hidden = false
+      $('[data-a=fetch]').hidden = false
+      $('dialog fieldset').disabled = false
+      $('[data-a=fetch]').disabled = false
+    } else
+      toast(
+        d.failure
+          ? d.results?.length
+            ? '部分歌曲未完成，請查看下載視窗'
+            : '下載失敗，請查看下載視窗'
+          : downloadState,
+      )
+  }
+  if (d.status && busy) {
+    batchLabel = d.total ? d.position + '/' + d.total : ''
+    downloadState = progressText(d)
+  }
+  if ($('#status')) $('#status').textContent = downloadState
+  $('.get').classList.toggle('active', busy)
+  $('.get').lastChild.textContent = batchLabel || '下載'
+  $('.get').title = busy ? downloadState : '下載音樂'
+}

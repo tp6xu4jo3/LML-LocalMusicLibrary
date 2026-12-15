@@ -1,0 +1,973 @@
+'use strict'
+const $ = (s) => document.querySelector(s),
+  $$ = (s) => Array.from(document.querySelectorAll(s))
+const page = $('#page'),
+  stage = $('#stage'),
+  footer = $('footer'),
+  main = $('main'),
+  modal = $('dialog')
+const send = (key, data = {}) => LML.send(key, JSON.stringify(data))
+const button = (a, k, label, c = '', v = '') =>
+  btn(a, k, label, c, esc(v)).replace('<button ', '<button aria-label="' + label + '" ')
+const label = (a, s, c = '', v = '') =>
+  '<button data-a="' + a + '" data-v="' + esc(v) + '" class="' + c + '">' + s + '</button>'
+const head = (s, action = '') => '<div class="heading"><h2>' + esc(s) + '</h2>' + action + '</div>'
+const image = (name, fallback = 4) =>
+  /^[a-f0-9]{64}\.jpg$/.test(name) ? 'Covers/' + name : design(fallback % 6)
+const img = (url) => '<img loading="lazy" alt="" src="' + url + '">'
+const group = (key, id) => db[key].find((o) => o.id === id)
+const members = (o) => (o.trackIds || o.entries.map((e) => e.trackId)).filter((id) => tracks.has(id))
+const cover = (t) => image(t.cover || albumsBySong.get(t.id)?.cover, albumsBySong.has(t.id) ? 4 : 1)
+const art = (o) => image(o.cover || group('albums', o.coverAlbum)?.cover, o.art || 0)
+const names = (title, small) =>
+  '<span class="cut"><b>' + esc(title) + '</b><small>' + esc(small) + '</small></span>'
+const title = (t) => t.title || t.name
+const brand = $('.brand')
+brand.dataset.a = 'home'
+brand.setAttribute('role', 'button')
+let db,
+  tracks = new Map(),
+  albumsBySong = new Map(),
+  artists = [],
+  all = [],
+  mix = [],
+  shown = [],
+  queue = [],
+  route = 'home',
+  subject = '',
+  historyStack = [],
+  version,
+  latest
+let current = '',
+  running = false,
+  random = false,
+  repeat = 0,
+  position = 0,
+  duration = 0,
+  dragging = false
+let dialogAction,
+  solo = false,
+  hasService = false
+function intro(message) {
+  db = null
+  footer.hidden = stage.hidden = true
+  $('#tools').innerHTML = ''
+  page.innerHTML =
+    '<section class="welcome">' +
+    brand.outerHTML +
+    '<h2>連接音樂庫</h2><p>' +
+    esc(message) +
+    '</p>' +
+    label('choose', '選擇 Music / LML', 'pill') +
+    '</section>'
+  motion()
+}
+function receive(data, installed, available) {
+  db = data
+  version = installed
+  latest = available
+  tracks = new Map(db.tracks.map((t) => [t.id, t]))
+  all = [...tracks.keys()]
+  albumsBySong.clear()
+  for (const o of db.albums)
+    for (const e of o.entries) if (!albumsBySong.has(e.trackId)) albumsBySong.set(e.trackId, o)
+  artists = [...new Set([...db.tracks.map((t) => t.artist), ...db.albums.map((o) => o.artist)])]
+    .filter(Boolean)
+    .map((name) => {
+      const ids = all.filter((id) => tracks.get(id).artist === name)
+      const records = db.albums.filter((o) => o.artist === name).reverse()
+      const portrait = ids.map((id) => tracks.get(id)).find((t) => t.cover)
+      return {
+        name,
+        ids,
+        records,
+        art: image(db.artistCovers[name] || records.find((o) => o.cover)?.cover || portrait?.cover, 3),
+      }
+    })
+    .sort((a, b) => b.ids.length - a.ids.length)
+  pendingOrder = null
+  remix()
+  $('#tools').innerHTML =
+    button('search', 'search', '搜尋') +
+    button('queue', 'queue', '播放佇列') +
+    button('settings', 'more', '設定')
+  if (!tracks.has(current)) current = all[0] || ''
+  footer.hidden = !current
+  draw()
+  now()
+}
+function remix() {
+  mix = all.slice()
+  for (let i = mix.length - 1; i > 0; i--) {
+    let j = Math.floor(Math.random() * (i + 1))
+    ;[mix[i], mix[j]] = [mix[j], mix[i]]
+  }
+  mix = mix.slice(0, 10)
+}
+function artistLink(name) {
+  return name
+    ? '<span class="artistLink" data-a="artist" data-v="' + esc(name) + '">' + esc(name) + '</span>'
+    : ''
+}
+const songNames = (t) =>
+  '<span class="cut"><b>' + esc(title(t)) + '</b><small>' + artistLink(t.artist) + '</small></span>'
+function playControls(more = false, select = false) {
+  return (
+    '<div class="actions">' +
+    label('playAll', icon('play') + '<span>' + (randomStart ? '隨機播放' : '播放') + '</span>', 'pill') +
+    button('shuffleAll', 'shuffle', '切換隨機播放', 'round mixMode') +
+    (route === 'playlists' ? button('chooseSongs', 'plus', '選擇歌曲', 'round') : '') +
+    (select ? button('select', 'check', '選取歌曲', 'round selectIcon') : '') +
+    (more ? button('edit', 'more', '更多選項', 'round dots') : '') +
+    '</div>'
+  )
+}
+function rows(ids, jump = false) {
+  if (!jump) shown = ids
+  return (
+    ids
+      .map((id) => {
+        const t = tracks.get(id),
+          pick = choosing && !jump
+        return (
+          '<div class="row ' +
+          (current === id ? 'active' : '') +
+          '" data-a="' +
+          (jump ? 'jump' : 'song') +
+          '" data-v="' +
+          esc(id) +
+          '">' +
+          (pick ? '<input type="checkbox" aria-label="選取 ' + esc(title(t)) + '">' : '') +
+          img(cover(t)) +
+          songNames(t) +
+          '<time>' +
+          time(t.seconds) +
+          '</time>' +
+          (pick ? '' : button('options', 'more', '歌曲選項', 'dots', id)) +
+          '</div>'
+        )
+      })
+      .join('') || '<p class="empty">尚無歌曲</p>'
+  )
+}
+function albumGrid(items) {
+  return (
+    '<div class="albums">' +
+    items
+      .map(
+        (o) =>
+          '<div class="album" data-a="albums" data-v="' +
+          esc(o.id) +
+          '"><div class="art">' +
+          img(art(o)) +
+          button('quick', 'play', '播放專輯', 'white', o.id) +
+          '</div><b>' +
+          esc(o.title) +
+          '</b><small>' +
+          artistLink(o.artist) +
+          '</small></div>',
+      )
+      .join('') +
+    '</div>'
+  )
+}
+function listCard(o) {
+  return label(
+    'playlists',
+    img(art(o)) + names(o.title, members(o).length + ' 首歌曲') + icon('right'),
+    'list',
+    o.id,
+  )
+}
+function draw() {
+  if (!db) return
+  const backBtn = button('back', 'back', '返回', 'round')
+  let html = ''
+  if (route === 'home') {
+    shown = mix
+    html =
+      '<section class="hero"><canvas class="wave"></canvas><div><h1>我的音樂庫</h1><p>' +
+      db.albums.length +
+      ' 張專輯　·　' +
+      all.length +
+      ' 首歌曲　·　' +
+      db.playlists.length +
+      ' 個播放清單</p></div>' +
+      playControls() +
+      '</section>'
+    if (latest > version) html += label('settings', '有新版本可安裝 ' + icon('right'), 'update')
+    html +=
+      head('專輯', button('reload', 'refresh', '重新讀取', 'round')) + albumGrid(db.albums.slice().reverse())
+    html +=
+      head('藝人') +
+      '<div class="artists">' +
+      artists
+        .map((a) => label('artist', img(a.art) + names(a.name, a.ids.length + ' 首歌曲'), '', a.name))
+        .join('') +
+      '</div>'
+    html +=
+      head('播放清單', button('create', 'plus', '建立播放清單', 'round')) +
+      '<section class="sortLists">' +
+      db.playlists.map(listCard).join('') +
+      '</section>'
+    html += head('隨機選曲', button('remix', 'shuffle', '換一批', 'round')) + rows(mix)
+    html += label('all', '全部歌曲 <small>' + all.length + ' 首</small>' + icon('right'), 'allLink')
+  } else if (route === 'artist') {
+    const a = artists.find((x) => x.name === subject)
+    if (!a) return go('home')
+    const ids = solo ? db.singles.filter((id) => tracks.get(id)?.artist === a.name) : a.ids
+    html =
+      backBtn +
+      '<section class="artistHero"><img class="haze" alt="" src="' +
+      a.art +
+      '"><img class="portrait" alt="" src="' +
+      a.art +
+      '"><div><small>藝人</small><h1>' +
+      esc(a.name) +
+      '</h1><p>' +
+      (a.records.length ? a.records.length + ' 張專輯　·　' : '') +
+      ids.length +
+      ' 首歌曲</p></div></section>' +
+      playControls(true, true)
+    if (a.records.length) html += head('專輯') + albumGrid(a.records)
+    html +=
+      head(
+        '歌曲',
+        '<button class="soloFilter" data-a="solo" aria-pressed="' + solo + '">只顯示單曲</button>',
+      ) + rows(ids)
+  } else if (route === 'albums' || route === 'playlists') {
+    const o = group(route, subject)
+    if (!o) return go('home')
+    const ids = members(o),
+      list = route === 'playlists'
+    html =
+      backBtn +
+      '<section class="feature">' +
+      img(art(o)) +
+      '<div><small>' +
+      (list ? '播放清單' : artistLink(o.artist)) +
+      '</small><h1>' +
+      esc(o.title) +
+      '</h1><p>' +
+      ids.length +
+      ' 首歌曲</p></div></section>' +
+      playControls(true, true)
+    html += list
+      ? '<div class="listTools"><small>長按歌曲即可拖曳排序</small></div><section class="sortTracks">' +
+        rows(ids) +
+        '</section>'
+      : rows(ids)
+  } else {
+    const ids =
+      route === 'all'
+        ? all.slice().reverse()
+        : all.filter((id) => {
+            const t = tracks.get(id)
+            return [t.title, t.name, t.artist, albumsBySong.get(id)?.title]
+              .join(' ')
+              .toLowerCase()
+              .includes(subject.toLowerCase())
+          })
+    html =
+      backBtn +
+      head(route === 'all' ? '全部歌曲' : '搜尋「' + subject + '」') +
+      playControls(false, true) +
+      rows(ids)
+  }
+  page.innerHTML = html
+  syncSelection()
+  syncStart()
+  motion()
+}
+function syncStart() {
+  const mixBtn = $('.mixMode')
+  if (!mixBtn) return
+  mixBtn.setAttribute('aria-pressed', randomStart)
+  $('[data-a=playAll] span').textContent = randomStart ? '隨機播放' : '播放'
+}
+function resetPage() {
+  choosing = false
+  checked.clear()
+  randomStart = false
+  solo = false
+}
+function go(next, id = '') {
+  if (modal.open) modal.close()
+  if (next === 'home') historyStack = []
+  else historyStack.push([route, subject, main.scrollTop, solo])
+  resetPage()
+  route = next
+  subject = id
+  stage.hidden = true
+  draw()
+  main.scrollTop = 0
+  motion()
+}
+function back() {
+  if (modal.open) {
+    modal.close()
+    return true
+  }
+  if (!stage.hidden) {
+    stage.hidden = true
+    motion()
+    return true
+  }
+  if (choosing) {
+    toggleSelect()
+    return true
+  }
+  if (!historyStack.length) return false
+  resetPage()
+  let y
+  ;[route, subject, y, solo] = historyStack.pop()
+  draw()
+  main.scrollTop = y
+  motion()
+  return true
+}
+function initialQueue() {
+  const o = albumsBySong.get(current)
+  return o ? members(o) : db.singles.includes(current) ? db.singles.slice() : [current]
+}
+function initialOrder() {
+  const ids = initialQueue()
+  if (!random) return ids
+  if (!pendingOrder || pendingOrder[0] !== current) {
+    const rest = ids.filter((id) => id !== current)
+    for (let i = rest.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[rest[i], rest[j]] = [rest[j], rest[i]]
+    }
+    pendingOrder = [current, ...rest]
+  }
+  return pendingOrder
+}
+function showQueue(ids) {
+  queue = (ids || initialOrder()).filter((id) => tracks.has(id))
+  show('播放佇列', '<div class="queueRows">' + rows(queue, true) + '</div>')
+  modal.querySelector('.active')?.scrollIntoView({ block: 'center' })
+}
+function initialPlay(action, id) {
+  const order = initialOrder(),
+    delta = action === 'next' ? 1 : action === 'prev' ? -1 : 0
+  const target = id || order[(order.indexOf(current) + delta + order.length) % order.length]
+  play(initialQueue(), target, random, action === 'toggle', order, action === 'jump')
+}
+function now() {
+  const t = tracks.get(current)
+  if (!t) return
+  setPattern(current)
+  clearMotion()
+  footer.innerHTML =
+    label('expand', img(cover(t)) + songNames(t), 'now').replace('<button ', '<button id="now" ') +
+    button('prev', 'prev', '上一首') +
+    button('toggle', running ? 'pause' : 'play', '播放或暫停', 'white') +
+    button('next', 'next', '下一首') +
+    '<progress max="1" value="0"></progress>'
+  stage.innerHTML =
+    button('back', 'x', '收起', 'round') +
+    '<div class="scene"><canvas class="wave"></canvas>' +
+    img(cover(t)) +
+    '</div><div class="meta"><h2 class="cut">' +
+    esc(title(t)) +
+    '</h2><small>' +
+    artistLink(t.artist) +
+    '　·　' +
+    esc(albumsBySong.get(current)?.title || '單曲') +
+    '</small></div><div class="timeline"><input aria-label="播放進度" type="range" min="0" max="1000" value="0"><div><time></time><time></time></div></div><div class="controls">' +
+    button('shuffle', 'shuffle', '隨機') +
+    button('prev', 'prev', '上一首') +
+    button('toggle', running ? 'pause' : 'play', '播放或暫停', 'white') +
+    button('next', 'next', '下一首') +
+    button('repeat', 'repeat', '循環') +
+    '</div>' +
+    label('queue', icon('queue') + '播放佇列', 'queueLink')
+  const seek = $('#stage input')
+  seek.oninput = () => {
+    dragging = true
+    progress(seek.value / 1000)
+  }
+  seek.onchange = () => {
+    dragging = false
+    clearMotion()
+    send('seek', { ms: Math.round((duration * seek.value) / 1000) })
+  }
+  seek.onpointercancel = () => (dragging = false)
+  $$('.row').forEach((r) => r.classList.toggle('active', r.dataset.v === current))
+  progress(position / Math.max(1, duration))
+  modes()
+  motion()
+}
+function modes() {
+  $('#stage [data-a=shuffle]').classList.toggle('active', random)
+  const r = $('#stage [data-a=repeat]')
+  r.classList.toggle('active', repeat !== 0)
+  r.classList.toggle('one', repeat === 2)
+}
+function progress(f) {
+  f = Math.min(1, Math.max(0, f))
+  $('footer progress').value = f
+  const range = $('#stage input')
+  if (!dragging) range.value = f * 1000
+  range.style.setProperty('--pct', f * 100 + '%')
+  $('.timeline time').textContent = time((f * duration) / 1000)
+  $('.timeline time:last-child').textContent = time(duration / 1000)
+}
+function statusUpdate(id, playing, ms, total, shuffle, loop) {
+  if (!db || !all.length) return
+  const next = tracks.has(id) ? id : all[0],
+    changed = current !== next
+  current = next
+  position = id ? ms : 0
+  duration = total > 1 ? total : tracks.get(current).seconds * 1000
+  hasService = total > 0
+  if (id && total > 0) {
+    random = shuffle
+    repeat = loop
+  }
+  if (changed) {
+    dragging = false
+    now()
+    if (modal.open) modal.querySelector('.queueRows .active')?.scrollIntoView({ block: 'center' })
+  }
+  if (playing !== running || changed) {
+    running = playing
+    audio.paused = !playing
+    $$('[data-a=toggle]').forEach((b) => (b.innerHTML = icon(playing ? 'pause' : 'play')))
+    motion()
+  }
+  if (!dragging) progress(position / Math.max(1, duration))
+  modes()
+}
+function immerse(id) {
+  if (!tracks.has(id)) return
+  if (id !== current) {
+    current = id
+    position = 0
+    duration = tracks.get(id).seconds * 1000
+    dragging = false
+    now()
+  }
+  stage.hidden = false
+  motion()
+}
+function play(ids, id, shuffle = false, resume = false, order = null, open = true) {
+  if (!ids.length) return
+  random = shuffle
+  const target = id || ids[shuffle ? Math.floor(Math.random() * ids.length) : 0]
+  send('play', { ids, id: target, shuffle, repeat, resume, order })
+  if (open) immerse(target)
+}
+function show(name, body, fn) {
+  modal.innerHTML = head(name, button('close', 'x', '關閉', 'round')) + body
+  dialogAction = fn
+  if (!modal.open) modal.showModal()
+  modal.scrollTop = 0
+  motion()
+}
+modal.onclose = motion
+function menu(name, items) {
+  show(name, items.map(([s], i) => label('option', esc(s), 'choice', i)).join(''), (i) => {
+    modal.close()
+    items[i][1]()
+  })
+}
+function promptName(name, value, fn) {
+  show(
+    name,
+    '<input maxlength="100" placeholder="' + esc(name) + '">' + label('option', '確定', 'pill'),
+    () => {
+      const s = $('dialog input').value.trim()
+      if (s) {
+        modal.close()
+        fn(s)
+      }
+    },
+  )
+  const input = $('dialog input')
+  input.value = value
+  input.focus()
+  input.select()
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.isComposing) dialogAction()
+  }
+}
+let choosing = false,
+  randomStart = false,
+  pendingOrder = null
+const checked = new Set(),
+  tools = $('.selectionTools')
+function syncSelection() {
+  tools.hidden = !choosing
+  page.classList.toggle('picking', choosing)
+  const b = $('.selectIcon')
+  if (b) {
+    b.disabled = !shown.length
+    b.setAttribute('aria-pressed', choosing)
+  }
+  if (!choosing) return
+  tools.innerHTML =
+    '<span class="count">已選 ' +
+    checked.size +
+    ' 首</span>' +
+    label('checkAll', '全選') +
+    label('checkNone', '全取消') +
+    button('bulk', 'more', '批次操作', 'round') +
+    button('select', 'x', '結束選取', 'endPick')
+  tools.querySelector('[data-a=bulk]').disabled = !checked.size
+  $$('#page .row').forEach((r) => {
+    const c = r.querySelector('input')
+    if (c) c.checked = checked.has(r.dataset.v)
+    r.classList.toggle('selected', checked.has(r.dataset.v))
+  })
+}
+function toggleSelect() {
+  choosing = !choosing
+  checked.clear()
+  draw()
+}
+function save(type) {
+  if (choosing) toggleSelect()
+  send('save', { [type]: db[type] })
+}
+function pickButtons(active, choices = []) {
+  let picks = Array.from({ length: 6 }, (_, i) =>
+    label('art', img(design(i)), active === i ? 'active' : '', i),
+  ).join('')
+  const albums = choices.map((a) => label('art', img(art(a)), active === a.id ? 'active' : '', a.id)).join('')
+  return (
+    '<small>原創封面</small><div class="pick">' +
+    picks +
+    '</div>' +
+    (albums ? '<small>清單內的專輯</small><div class="pick">' + albums + '</div>' : '')
+  )
+}
+function setupPicks(fn) {
+  $$('dialog [data-a=art]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        $$('dialog .pick button').forEach((k) => k.classList.toggle('active', k === b))
+        fn(b.dataset.v.length === 1 ? Number(b.dataset.v) : b.dataset.v)
+      }),
+  )
+}
+function preset() {
+  const artist = route === 'artist',
+    o = artist ? artists.find((a) => a.name === subject) : group(route, subject)
+  let n = null
+  show(
+    artist ? '更換藝人封面' : '更換專輯封面',
+    '<div class="coverSample">' +
+      img(artist ? o.art : art(o)) +
+      '</div>' +
+      pickButtons(n) +
+      label('option', '儲存', 'pill'),
+    () => {
+      if (n === null) return
+      modal.close()
+      send('preset', { type: route, id: subject, jpeg: design(n, true).split(',')[1] })
+    },
+  )
+  $('dialog .pill').disabled = true
+  setupPicks((i) => {
+    n = i
+    $('.coverSample img').src = design(n)
+    $('dialog .pill').disabled = false
+  })
+}
+function editor(o = null, ids = []) {
+  const files = o ? o.trackIds : ids
+  const choices = db.albums
+    .filter((a) => a.cover && a.entries.some((e) => files.includes(e.trackId)))
+    .reverse()
+  let choice = o?.cover
+    ? null
+    : choices.some((a) => a.id === o?.coverAlbum)
+      ? o.coverAlbum
+      : (o?.art ?? db.playlists.length % 6)
+  show(
+    o ? '編輯播放清單' : '建立播放清單',
+    '<input id="listName" maxlength="55" placeholder="播放清單名稱" value="' +
+      esc(o?.title || '') +
+      '">' +
+      pickButtons(choice, choices) +
+      label('option', '儲存', 'pill'),
+    () => {
+      const name = $('#listName').value.trim()
+      if (!name) return $('#listName').focus()
+      const item = o || {
+        id: Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+          b.toString(16).padStart(2, '0'),
+        ).join(''),
+        trackIds: ids.slice(),
+        art: db.playlists.length % 6,
+      }
+      item.title = name
+      if (choice !== null) {
+        item.cover = null
+        item.coverAlbum = typeof choice === 'string' ? choice : null
+        if (typeof choice === 'number') item.art = choice
+      }
+      if (!o) db.playlists.push(item)
+      modal.close()
+      save('playlists')
+      if (!o && !ids.length) {
+        go('playlists', item.id)
+        chooseSongs()
+      }
+    },
+  )
+  setupPicks((i) => (choice = i))
+  $('#listName').focus()
+}
+function chooseSongs() {
+  const id = subject,
+    original = group('playlists', id)
+  show(
+    '選擇歌曲',
+    '<div class="songChoices">' +
+      all
+        .slice()
+        .reverse()
+        .map((key) => {
+          const t = tracks.get(key)
+          return (
+            '<label class="check"><input type="checkbox" value="' +
+            esc(key) +
+            '" ' +
+            (original.trackIds.includes(key) ? 'checked' : '') +
+            '>' +
+            names(title(t), t.artist) +
+            '</label>'
+          )
+        })
+        .join('') +
+      '</div>' +
+      label('option', '儲存', 'pill'),
+    () => {
+      const list = group('playlists', id)
+      if (!list) return modal.close()
+      const selected = $$('dialog input:checked').map((c) => c.value)
+      list.trackIds = [
+        ...list.trackIds.filter((k) => selected.includes(k)),
+        ...selected.filter((k) => !list.trackIds.includes(k)),
+      ]
+      modal.close()
+      save('playlists')
+    },
+  )
+}
+function edit() {
+  if (route === 'artist') return menu(subject, [['更換藝人封面', preset]])
+  const key = route,
+    o = group(key, subject)
+  if (key === 'albums')
+    return menu(o.title, [
+      ['更換專輯封面', preset],
+      [
+        '重新命名',
+        () =>
+          promptName('重新命名', o.title, (s) => {
+            o.title = s
+            save(key)
+          }),
+      ],
+    ])
+  menu(o.title, [
+    ['編輯播放清單', () => editor(o)],
+    [
+      '刪除播放清單',
+      () =>
+        menu('刪除「' + o.title + '」？', [
+          [
+            '確認刪除，保留歌曲',
+            () => {
+              db.playlists = db.playlists.filter((a) => a !== o)
+              go('home')
+              save(key)
+            },
+          ],
+        ]),
+    ],
+  ])
+}
+function addSongs(ids) {
+  show(
+    '加入播放清單',
+    db.playlists
+      .map((o) => label('option', img(art(o)) + names(o.title, o.trackIds.length + ' 首歌曲'), 'list', o.id))
+      .join('') + label('option', icon('plus') + '建立播放清單', 'pill', 'new'),
+    (key) => {
+      modal.close()
+      if (key === 'new') return editor(null, ids)
+      const o = group('playlists', key)
+      const extra = ids.filter((id) => !o.trackIds.includes(id))
+      if (!extra.length) return toast('歌曲已在清單中')
+      o.trackIds.push(...extra)
+      save('playlists')
+      toast('已加入「' + o.title + '」')
+    },
+  )
+}
+let toastTimer
+function toast(s) {
+  const el = $('#toast')
+  el.textContent = s
+  el.hidden = false
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => (el.hidden = true), 2100)
+}
+function options(ids, inQueue = false) {
+  const items = [['加入播放清單', () => addSongs(ids)]]
+  if (!inQueue && route === 'playlists') {
+    const o = group(route, subject)
+    items.push([
+      '從這份播放清單移除',
+      () =>
+        menu('移出 ' + ids.length + ' 首歌曲？', [
+          [
+            '確認移出，保留音源',
+            () => {
+              o.trackIds = o.trackIds.filter((k) => !ids.includes(k))
+              save('playlists')
+            },
+          ],
+        ]),
+    ])
+  }
+  if (!inQueue && route === 'albums' && ids.length === 1) {
+    const o = group(route, subject),
+      n = o.entries.findIndex((e) => e.trackId === ids[0])
+    const move = (d) => {
+      o.entries.splice(n + d, 0, o.entries.splice(n, 1)[0])
+      o.entries.forEach((e, i) => (e.number = i + 1))
+      save(route)
+    }
+    if (n > 0) items.push(['上移', () => move(-1)])
+    if (n + 1 < o.entries.length) items.push(['下移', () => move(1)])
+  }
+  menu(choosing ? '已選 ' + ids.length + ' 首' : title(tracks.get(ids[0])), items)
+}
+document.onclick = (e) => {
+  if (performance.now() < blockClick) return
+  const row = e.target.closest('#page .row')
+  if (choosing && row) {
+    const id = row.dataset.v
+    if (checked.has(id)) checked.delete(id)
+    else checked.add(id)
+    syncSelection()
+    return
+  }
+  const b = e.target.closest('[data-a]')
+  if (!b) return
+  const { a, v } = b.dataset
+  if (a === 'choose' || a === 'reload') return send(a)
+  if (!db) return
+  switch (a) {
+    case 'close':
+      modal.close()
+      break
+    case 'back':
+      back()
+      break
+    case 'option':
+      dialogAction(v)
+      break
+    case 'art':
+      break
+    case 'settings':
+      menu('LML  ·  v1', [
+        ['重新讀取同步資料', () => send('reload')],
+        ['選擇音樂庫', () => send('choose')],
+        [
+          '軟體更新',
+          () =>
+            show(
+              '軟體更新',
+              '<p>' +
+                (latest > version
+                  ? '請在「我的檔案」開啟 Music/LML/Updates/LML-' + latest + '.apk'
+                  : '目前已是電腦提供的最新版本。') +
+                '</p>',
+            ),
+        ],
+      ])
+      break
+    case 'search':
+      promptName('搜尋歌曲、專輯或藝人', '', (q) => go('results', q))
+      break
+    case 'queue':
+      send(a)
+      break
+    case 'solo':
+      solo = !solo
+      checked.clear()
+      draw()
+      break
+    case 'create':
+      editor()
+      break
+    case 'chooseSongs':
+      chooseSongs()
+      break
+    case 'select':
+      toggleSelect()
+      break
+    case 'checkAll':
+      shown.forEach((id) => checked.add(id))
+      syncSelection()
+      break
+    case 'checkNone':
+      checked.clear()
+      syncSelection()
+      break
+    case 'bulk':
+      if (checked.size) options(shown.filter((id) => checked.has(id)))
+      break
+    case 'quick':
+      play(members(group('albums', v)))
+      break
+    case 'jump':
+      modal.close()
+      if (hasService) {
+        send('jump', { id: v })
+        immerse(v)
+      } else initialPlay('jump', v)
+      break
+    case 'edit':
+      edit()
+      break
+    case 'options':
+      options([v], !!b.closest('.queueRows'))
+      break
+    case 'remix':
+      remix()
+      draw()
+      break
+    case 'song':
+      play(shown, v)
+      break
+    case 'playAll':
+      play(route === 'home' ? all : shown, null, randomStart)
+      break
+    case 'shuffleAll':
+      randomStart = !randomStart
+      syncStart()
+      break
+    case 'expand':
+      stage.hidden = false
+      motion()
+      break
+    case 'shuffle':
+      random = !random
+      pendingOrder = null
+      modes()
+      send(a)
+      toast(random ? '隨機播放' : '依序播放')
+      break
+    case 'repeat':
+      repeat = (repeat + 1) % 3
+      modes()
+      send(a)
+      break
+    case 'toggle':
+    case 'next':
+    case 'prev':
+      if (!hasService) initialPlay(a)
+      else send(a)
+      break
+    default:
+      go(a, v)
+  }
+}
+
+// Delay taking over touch scrolling until a long press has selected a row.
+let drag = null,
+  blockClick = 0
+function finishDrag(cancel = false) {
+  const d = drag
+  if (!d) return
+  clearTimeout(d.timer)
+  drag = null
+  if (!d.ghost) return
+  d.ghost.remove()
+  d.row.classList.remove('grabbing')
+  blockClick = performance.now() + 350
+  if (!cancel && d.row.isConnected && d.from !== Array.from(d.parent.children).indexOf(d.row)) {
+    const ids = Array.from(d.parent.children, (r) => r.dataset.v)
+    if (d.lists) db.playlists = ids.map((id) => group('playlists', id))
+    else group('playlists', subject).trackIds = ids
+    save('playlists')
+  }
+  draw()
+}
+main.addEventListener(
+  'touchstart',
+  (e) => {
+    if (drag) finishDrag(true)
+    if (choosing || modal.open || e.touches.length !== 1 || e.target.closest('.artistLink,.dots')) return
+    const row = e.target.closest('.sortTracks>.row,.sortLists>.list')
+    if (!row) return
+    const t = e.touches[0],
+      parent = row.parentElement
+    const d = (drag = {
+      row,
+      parent,
+      lists: parent.classList.contains('sortLists'),
+      from: Array.from(parent.children).indexOf(row),
+      x: t.clientX,
+      y: t.clientY,
+    })
+    d.timer = setTimeout(() => {
+      if (!row.isConnected || d !== drag) return
+      const rect = row.getBoundingClientRect()
+      d.offset = d.y - rect.top
+      d.ghost = row.cloneNode(true)
+      d.ghost.classList.add('ghost')
+      Object.assign(d.ghost.style, { left: rect.left + 'px', width: rect.width + 'px', top: rect.top + 'px' })
+      document.body.append(d.ghost)
+      row.classList.add('grabbing')
+      function reposition() {
+        if (d !== drag) return
+        const bounds = main.getBoundingClientRect()
+        if (d.y < bounds.top + 48) main.scrollTop -= 7
+        else if (d.y > bounds.bottom - 48) main.scrollTop += 7
+        d.ghost.style.top = d.y - d.offset + 'px'
+        const before =
+          Array.from(parent.children).find((el) => {
+            const b = el.getBoundingClientRect()
+            return el !== row && b.top + b.height / 2 > d.y
+          }) || null
+        if (row.nextElementSibling !== before) parent.insertBefore(row, before)
+      }
+      d.reposition = reposition
+      function move() {
+        if (d !== drag) return
+        reposition()
+        requestAnimationFrame(move)
+      }
+      move()
+    }, 330)
+  },
+  { passive: true },
+)
+main.addEventListener(
+  'touchmove',
+  (e) => {
+    if (!drag) return
+    const t = e.touches[0]
+    if (!drag.ghost) {
+      if (Math.hypot(t.clientX - drag.x, t.clientY - drag.y) > 8) finishDrag(true)
+      return
+    }
+    if (e.cancelable) e.preventDefault()
+    drag.y = t.clientY
+    drag.reposition()
+  },
+  { passive: false },
+)
+main.addEventListener('touchend', () => finishDrag())
+main.addEventListener('touchcancel', () => finishDrag(true))
+main.addEventListener('contextmenu', (e) => e.preventDefault())
+window.addEventListener('blur', () => finishDrag(true))

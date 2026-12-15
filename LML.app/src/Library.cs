@@ -1,0 +1,538 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+partial class Player
+{
+    public class Track
+    {
+        public string id, file, name, title, artist, hash, sourceHash, legacy = null;
+        public string cover;
+        public double seconds;
+        public List<string> videos = new List<string>();
+    }
+    public class Entry
+    {
+        public string trackId;
+        public int number;
+    }
+    public class Album
+    {
+        public string id, title, artist, cover;
+        public int year = 0;
+        public List<Entry> entries = new List<Entry>();
+    }
+    public class Playlist
+    {
+        public string id, title;
+        public int art;
+        public string coverAlbum = null;
+        public string cover = null;
+        public List<string> trackIds = new List<string>();
+    }
+    public class Library
+    {
+        public int version = 1;
+        public long modified = 0;
+        public Dictionary<string, string> artistCovers = new Dictionary<string, string>();
+        public List<Track> tracks = new List<Track>();
+        public List<Album> albums = new List<Album>();
+        public List<Playlist> playlists = new List<Playlist>();
+        public List<string> singles = new List<string>();
+    }
+    static readonly object dbLock = new object();
+    static string NewId()
+    {
+        return Guid.NewGuid().ToString("N");
+    }
+    static string Music
+    {
+        get {
+            return CheckedDir(Directory.CreateDirectory("Music").FullName);
+        }
+    }
+    static string Store(string dir)
+    {
+        return CheckedDir(Directory.CreateDirectory(Path.Combine(Music, dir)).FullName);
+    }
+    static string Audio(string file)
+    {
+        if (String.IsNullOrWhiteSpace(file) || Path.GetFileName(file) != file || !IsAudio(file))
+            throw new Exception("音源名稱無效");
+        return Path.Combine(Store("Audio"), file);
+    }
+    static bool IsAudio(string path)
+    {
+        return ".opus .mp3 .m4a .wav .flac .ogg .webm .aac .alac .vorbis".Split(' ').Contains(
+            Path.GetExtension(path).ToLowerInvariant());
+    }
+    static void Validate(Library db)
+    {
+        if (db == null || db.version != 1)
+            throw new Exception("音樂庫版本不符");
+        var ids = new HashSet<string>(db.tracks.Select(t => t.id));
+        if (ids.Count != db.tracks.Count || db.playlists.Any(l => l.trackIds.Any(x => !ids.Contains(x))) ||
+            db.albums.Any(a => a.entries.Any(e => !ids.Contains(e.trackId))) ||
+            db.singles.Any(x => !ids.Contains(x)))
+            throw new Exception("音樂庫的歌曲引用不完整，請檢查 library.json");
+    }
+    string IndexPath
+    {
+        get {
+            return Path.Combine(Music, "library.json");
+        }
+    }
+    Library ReadDb()
+    {
+        var db = Json.Deserialize<Library>(File.ReadAllText(IndexPath));
+        Validate(db);
+        return db;
+    }
+    static long NowMs()
+    {
+        return (DateTime.UtcNow.Ticks - 621355968000000000L) / 10000;
+    }
+    void WriteDb(Library db, bool shared = false)
+    {
+        if (shared)
+            db.modified = Math.Max(NowMs(), db.modified + 1);
+        Validate(db);
+        string tmp = IndexPath + ".tmp";
+        File.WriteAllText(tmp, Json.Serialize(db));
+        if (File.Exists(IndexPath))
+            File.Replace(tmp, IndexPath, IndexPath + ".bak");
+        else
+            File.Move(tmp, IndexPath);
+    }
+    static string StreamHash(string f)
+    {
+        using (var p = Process.Start(Tool("ffmpeg", "-v error -nostdin -protocol_whitelist file -i " + Q(f) +
+                                                        " -map 0:a:0 -c copy -f hash -")))
+        {
+            var text = p.StandardOutput.ReadToEnd().Trim();
+            p.WaitForExit();
+            if (p.ExitCode != 0 || !Regex.IsMatch(text, "^SHA256=[a-fA-F0-9]{64}$"))
+                throw new Exception("無法辨識音訊：" + Path.GetFileName(f));
+            return text.Substring(7).ToLowerInvariant();
+        }
+    }
+    static double Duration(string f)
+    {
+        using (var p = Process.Start(Tool(
+                   "ffprobe",
+                   "-v quiet -protocol_whitelist file -show_entries format=duration -of csv=p=0 " + Q(f))))
+        {
+            double sec;
+            double.TryParse(p.StandardOutput.ReadToEnd(), NumberStyles.Float, CultureInfo.InvariantCulture,
+                            out sec);
+            return sec;
+        }
+    }
+    volatile HashSet<string> allowed = new HashSet<string>();
+    object Scan()
+    {
+        lock (dbLock)
+        {
+            if (!File.Exists(IndexPath))
+                WriteDb(new Library());
+            var db = ReadDb();
+            var known = new HashSet<string>(db.tracks.Select(t => t.file), StringComparer.OrdinalIgnoreCase);
+            var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool dirty = false;
+            var missingTools = MissingTools("ffmpeg", "ffprobe");
+            bool skipped = false;
+            foreach (var f in Directory.GetFiles(Store("Audio")).Where(IsAudio))
+            {
+                if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+                var file = Path.GetFileName(f);
+                present.Add(file);
+                if (known.Contains(file))
+                    continue;
+                if (missingTools.Length != 0)
+                {
+                    skipped = true;
+                    continue;
+                }
+                string hash;
+                try
+                {
+                    hash = StreamHash(f);
+                }
+                catch
+                {
+                    continue;
+                }
+                var old = db.tracks.Find(t => t.hash == hash);
+                if (old != null)
+                {
+                    if (!File.Exists(Audio(old.file)))
+                    {
+                        old.file = file;
+                        dirty = true;
+                    }
+                    continue;
+                }
+                var name = Path.GetFileNameWithoutExtension(file);
+                var track =
+                    new Track { id = NewId(),        file = file, title = name,      name = name,
+                                artist = "本機音樂", hash = hash, sourceHash = hash, seconds = Duration(f) };
+                db.tracks.Add(track);
+                db.singles.Add(track.id);
+                dirty = true;
+            }
+            if (dirty)
+                WriteDb(db);
+            allowed = new HashSet<string>(
+                db.tracks.Where(t => present.Contains(t.file)).Select(t => Rel(Audio(t.file))));
+            return new { library = db, importTools = skipped ? missingTools : "",
+                         missing =
+                             db.tracks.Where(t => !present.Contains(t.file)).Select(t => t.id).ToArray() };
+        }
+    }
+    void SaveLists(string value, string uploadId = null, string image = null)
+    {
+        lock (dbLock)
+        {
+            var db = ReadDb();
+            db.playlists = Json.Deserialize<List<Playlist>>(value);
+            if (!String.IsNullOrEmpty(uploadId))
+            {
+                var list = db.playlists.Single(l => l.id == uploadId);
+                var bytes = Convert.FromBase64String(image);
+                using (var stream = new MemoryStream(bytes)) using (
+                    var img = System.Drawing.Image.FromStream(stream, true, true))
+                {
+                    if (img.Width > 1600 || img.Height > 1600)
+                        throw new Exception("圖片尺寸過大");
+                    list.cover = StoreCover(bytes);
+                    list.coverAlbum = null;
+                }
+            }
+            WriteDb(db, true);
+        }
+    }
+    void BatchTracks(string mode, string value)
+    {
+        lock (dbLock)
+        {
+            var db = ReadDb();
+            if (mode == "delete")
+            {
+                RemoveSources(db, new HashSet<string>(Json.Deserialize<string[]>(value)));
+                return;
+            }
+            if (mode != "rename")
+                throw new Exception("無效操作");
+            var titles = Json.Deserialize<Dictionary<string, string>>(value);
+            foreach (var pair in titles)
+            {
+                var t = db.tracks.Single(x => x.id == pair.Key);
+                if (String.IsNullOrWhiteSpace(pair.Value) || pair.Value.Length > 160)
+                    throw new Exception("請確認歌曲名稱");
+                t.title = t.name = pair.Value.Trim();
+            }
+            WriteDb(db);
+        }
+    }
+    void EditTrack(string id, string title, string artist)
+    {
+        lock (dbLock)
+        {
+            var db = ReadDb();
+            var t = db.tracks.Single(x => x.id == id);
+            if (String.IsNullOrWhiteSpace(title) || String.IsNullOrWhiteSpace(artist))
+                throw new Exception("請填寫歌曲名稱與藝人");
+            t.title = t.name = title.Trim();
+            t.artist = artist.Trim();
+            WriteDb(db);
+        }
+    }
+    static void Detach(Library db, HashSet<string> ids)
+    {
+        db.tracks.RemoveAll(t => ids.Contains(t.id));
+        db.singles.RemoveAll(ids.Contains);
+        foreach (var a in db.albums)
+            a.entries.RemoveAll(e => ids.Contains(e.trackId));
+        db.albums.RemoveAll(a => a.entries.Count == 0);
+        foreach (var l in db.playlists)
+        {
+            l.trackIds.RemoveAll(ids.Contains);
+            if (!db.albums.Any(a => a.id == l.coverAlbum))
+                l.coverAlbum = null;
+        }
+    }
+    void RemoveSources(Library db, HashSet<string> ids)
+    {
+
+        var files = db.tracks.Where(t => ids.Contains(t.id)).ToList();
+        if (files.Count != ids.Count || ids.Count == 0)
+            throw new Exception("歌曲已變更，請重新整理");
+        foreach (var t in files)
+        {
+            if (db.tracks.Any(x => x.id != t.id &&
+                                   String.Equals(x.file, t.file, StringComparison.OrdinalIgnoreCase)) ||
+                (File.GetAttributes(Audio(t.file)) & FileAttributes.ReparsePoint) != 0)
+                throw new Exception("無法刪除音源：" + t.title);
+        }
+        var original = Json.Serialize(db);
+        Detach(db, ids);
+        WriteDb(db);
+        try
+        {
+            foreach (var t in files)
+            {
+                var path = Audio(t.file);
+                Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
+                    path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                    Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
+                    Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
+                if (File.Exists(path))
+                    throw new IOException("未完成刪除");
+            }
+        }
+        catch (Exception e)
+        {
+            var removed =
+                new HashSet<string>(files.Where(t => !File.Exists(Audio(t.file))).Select(t => t.id));
+            var restored = Json.Deserialize<Library>(original);
+            if (removed.Count > 0)
+                Detach(restored, removed);
+            WriteDb(restored);
+            throw new IOException(
+                "刪除中斷，已回收 " + removed.Count + " / " + files.Count + " 份音源。" + e.Message, e);
+        }
+    }
+    void RemoveAlbum(string id, string mode, string[] expected)
+    {
+        lock (dbLock)
+        {
+            var db = ReadDb();
+            var album = db.albums.Single(a => a.id == id);
+            var tracks = album.entries.Select(e => e.trackId).Distinct().ToArray();
+            if (!tracks.SequenceEqual(expected))
+                throw new Exception("專輯曲目已變更，請重新確認");
+            if (mode == "sources")
+            {
+                RemoveSources(db, new HashSet<string>(tracks));
+                return;
+            }
+            if (mode != "album")
+                throw new Exception("請選擇刪除方式");
+            db.albums.Remove(album);
+            foreach (var tid in tracks)
+            {
+                if (db.albums.Any(a => a.entries.Any(e => e.trackId == tid)))
+                    continue;
+                if (!db.singles.Contains(tid))
+                    db.singles.Add(tid);
+                var t = db.tracks.Single(x => x.id == tid);
+                if (String.IsNullOrEmpty(t.cover))
+                    t.cover = album.cover;
+            }
+            foreach (var l in db.playlists)
+                if (l.coverAlbum == id)
+                    l.coverAlbum = null;
+            WriteDb(db, true);
+        }
+    }
+    void RemoveSource(string id)
+    {
+        lock (dbLock)
+        {
+            RemoveSources(ReadDb(), new HashSet<string> { id });
+        }
+    }
+    static string StoreCover(byte[] bytes)
+    {
+        var hash = BitConverter.ToString(System.Security.Cryptography.SHA256.Create().ComputeHash(bytes))
+                       .Replace("-", "")
+                       .ToLowerInvariant();
+        string name = hash + ".jpg", path = Path.Combine(Store("Covers"), name);
+        if (!File.Exists(path))
+        {
+            var temp = path + ".tmp";
+            File.WriteAllBytes(temp, bytes);
+            File.Move(temp, path);
+        }
+        return name;
+    }
+    void SetCover(string albumId, byte[] bytes, string kind = "album")
+    {
+        lock (dbLock)
+        {
+            var db = ReadDb();
+            var name = StoreCover(bytes);
+            if (kind == "song")
+                db.tracks.Single(t => t.id == albumId).cover = name;
+            else if (kind == "artist")
+                db.artistCovers[albumId] = name;
+            else
+                db.albums.Single(a => a.id == albumId).cover = name;
+            WriteDb(db, kind != "song");
+        }
+    }
+    static string ConvertAudio(string source, string fmt)
+    {
+        string codec;
+        using (var probe = Process.Start(Tool(
+                   "ffprobe", "-v quiet -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 " +
+                                  Q(source)))) codec = probe.StandardOutput.ReadToEnd().Trim();
+        if (fmt == "best")
+        {
+            if (codec != "opus" ||
+                Path.GetExtension(source).Equals(".opus", StringComparison.OrdinalIgnoreCase))
+                return source;
+            fmt = "opus";
+        }
+        var map = new Dictionary<string, string> { { "mp3", "libmp3lame -q:a 0" },
+                                                   { "m4a", "aac -b:a 256k" },
+                                                   { "aac", "aac -b:a 256k" },
+                                                   { "alac", "alac" },
+                                                   { "flac", "flac" },
+                                                   { "opus", "libopus -b:a 192k" },
+                                                   { "vorbis", "libvorbis -q:a 8" },
+                                                   { "wav", "pcm_s16le" } };
+        string ext = fmt == "alac" ? "m4a" : fmt == "vorbis" ? "ogg" : fmt;
+        string output = Path.Combine(Path.GetDirectoryName(source), NewId() + "." + ext);
+        bool copy = codec == fmt || (codec == "aac" && fmt == "m4a");
+        using (var p = Process.Start(Tool("ffmpeg", "-v error -nostdin -protocol_whitelist file -i " +
+                                                        Q(source) + " -map 0:a:0 -c:a " +
+                                                        (copy ? "copy" : map[fmt]) + " " + Q(output))))
+        {
+            p.WaitForExit();
+            if (p.ExitCode != 0)
+                throw new Exception("音訊格式轉換失敗");
+        }
+        return output;
+    }
+    class Result
+    {
+        public string id, collection;
+        public bool reused;
+    }
+    bool ReuseSingle(Uri url, List<Result> results, string singleArtist = "")
+    {
+        var id = url.Host == "youtu.be"
+                     ? url.AbsolutePath.Trim('/')
+                     : Regex.Match(url.Query, @"(?:^\?|&)v=([A-Za-z0-9_-]{11})(?:&|$)").Groups[1].Value;
+        if (!Regex.IsMatch(id, @"^[A-Za-z0-9_-]{11}$"))
+            return false;
+        lock (dbLock)
+        {
+            var db = ReadDb();
+            var t = db.tracks.Find(x => x.videos.Contains(id) && File.Exists(Audio(x.file)));
+            if (t == null)
+                return false;
+            bool changed = false;
+            if (!db.singles.Contains(t.id))
+            {
+                db.singles.Add(t.id);
+                changed = true;
+            }
+            if (!String.IsNullOrWhiteSpace(singleArtist) && t.artist != singleArtist.Trim())
+            {
+                t.artist = singleArtist.Trim();
+                changed = true;
+            }
+            if (changed)
+                WriteDb(db);
+            results.Add(new Result { id = t.id, reused = true });
+            return true;
+        }
+    }
+    Result Import(string stage, string kind, string folder, string target, string fmt, string[] info,
+                  string albumArtist = "")
+    {
+        string source = Path.GetFullPath(info[0]);
+        if (!String.Equals(Path.GetDirectoryName(source), stage, StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(source) || !IsAudio(source))
+            throw new Exception("下載輸出路徑異常");
+        string video = info[3], name = info[4], artist = info[5] == "NA" ? "本機音樂" : info[5];
+        if (kind != "Playlists" && !String.IsNullOrWhiteSpace(albumArtist))
+            artist = albumArtist.Trim();
+        string hash = StreamHash(source);
+        string label = String.IsNullOrWhiteSpace(folder) ? info[1] : folder;
+        lock (dbLock)
+        {
+            var db = ReadDb();
+            var t = db.tracks.Find(x => x.videos.Contains(video) || x.hash == hash || x.sourceHash == hash);
+            bool reuse = t != null && File.Exists(Audio(t.file));
+            if (t == null)
+            {
+                t = new Track { id = NewId(), title = name, name = name, artist = artist };
+                db.tracks.Add(t);
+            }
+            if (kind == "Singles" && !String.IsNullOrWhiteSpace(albumArtist))
+                t.artist = artist;
+            if (video != "NA" && !t.videos.Contains(video))
+                t.videos.Add(video);
+            var result = new Result { id = t.id, reused = reuse };
+            if (kind == "Albums")
+            {
+                var a = db.albums.Find(
+                    x => target != "" ? x.id == target
+                                      : x.title == label &&
+                                            (String.IsNullOrWhiteSpace(albumArtist) || x.artist == artist));
+                if (a == null)
+                {
+                    a = new Album { id = NewId(), title = label, artist = artist };
+                    db.albums.Add(a);
+                }
+                result.collection = a.id;
+                if (!a.entries.Any(e => e.trackId == t.id))
+                {
+                    int n;
+                    if (!int.TryParse(info[2], out n) || n < 1 || a.entries.Any(e => e.number == n))
+                        n = a.entries.Select(e => e.number).DefaultIfEmpty(0).Max() + 1;
+                    a.entries.Add(new Entry { trackId = t.id, number = n });
+                    a.entries.Sort((x, y) => x.number.CompareTo(y.number));
+                }
+            }
+            else if (kind == "Playlists")
+            {
+                var l = db.playlists.Find(x => target != "" ? x.id == target : x.title == label);
+                if (l == null)
+                {
+                    l = new Playlist { id = NewId(), title = label, art = db.playlists.Count % 6 };
+                    db.playlists.Add(l);
+                }
+                result.collection = l.id;
+                if (!l.trackIds.Contains(t.id))
+                    l.trackIds.Add(t.id);
+            }
+            else if (!db.singles.Contains(t.id))
+                db.singles.Add(t.id);
+            string output = source;
+            if (!reuse)
+            {
+                output = ConvertAudio(source, fmt);
+                t.sourceHash = hash;
+                t.hash = output == source ? hash : StreamHash(output);
+                t.seconds = Duration(output);
+                if (fmt == "best" && output != source && t.hash != hash)
+                    throw new Exception("Opus 音訊核對失敗");
+                t.file = Clean(t.title) + " [" + t.id.Substring(0, 8) + "]" + Path.GetExtension(output);
+                File.Move(output, Audio(t.file));
+            }
+            try
+            {
+                WriteDb(db, kind == "Playlists" || kind == "Albums");
+            }
+            catch
+            {
+                if (!reuse)
+                    File.Move(Audio(t.file), output);
+                throw;
+            }
+            if (reuse || output != source)
+                File.Delete(source);
+            return result;
+        }
+    }
+}
