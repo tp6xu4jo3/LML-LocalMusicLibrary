@@ -43,7 +43,7 @@ function now() {
   art.src = songArt(s)
   art.hidden = false
   $('#mini h2').textContent = s.title
-  $('#mini small').textContent = s.artist || ''
+  $('#mini small').textContent = s.artist || '未指定藝人'
   localStorage.last = s.file
   $('#now').innerHTML =
     '<img src="' +
@@ -64,7 +64,13 @@ function now() {
     '</h2><small>' +
     artistLink(s.artist) +
     '　·　' +
-    esc(s.album.title) +
+    (s.album.id
+      ? '<span class="artistLink" data-a="album" data-v="' +
+        albums.findIndex((a) => a.id === s.album.id) +
+        '">' +
+        esc(s.album.title) +
+        '</span>'
+      : esc(s.album.title)) +
     '</small></div>'
   $$('.row').forEach((r) => r.classList.toggle('active', r.dataset.file === s.file))
 }

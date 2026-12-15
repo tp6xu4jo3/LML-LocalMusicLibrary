@@ -1,8 +1,9 @@
 #define NOMINMAX
+#include <windows.h>
 #include <memory>
 #include <portabledevice.h>
 #include <portabledeviceapi.h>
-#include <windows.h>
+
 #include <wrl/client.h>
 template <class T> struct CComHeapPtr
 {
@@ -137,7 +138,7 @@ struct Session
                 CoTaskMemFree(s);
                 wstring low = key;
                 transform(low.begin(), low.end(), low.begin(), ::towlower);
-                if (low.find(L"usb#vid_04e8") != wstring::npos)
+                if (low.find(L"usb#vid_") != wstring::npos)
                     devices.push_back(key);
             }
         if (devices.size() != 1)
@@ -156,13 +157,18 @@ struct Session
         check(content->Properties(&props));
         check(content->Transfer(&resources));
         wstring storage;
+        bool internal = false;
         each(WPD_DEVICE_OBJECT_ID, [&](wstring obj, wstring, Values p) {
             GUID cat;
             if (SUCCEEDED(p->GetGuidValue(WPD_FUNCTIONAL_OBJECT_CATEGORY, &cat)) &&
                 cat == WPD_FUNCTIONAL_CATEGORY_STORAGE)
             {
-                if (!storage.empty())
-                    throw E_FAIL;
+                DWORD type = 0;
+                p->GetUnsignedIntegerValue(WPD_STORAGE_TYPE, &type);
+                bool fixed = type == WPD_STORAGE_TYPE_FIXED_RAM;
+                if (!storage.empty() && internal && !fixed) return;
+                if (!storage.empty() && internal == fixed) throw E_FAIL;
+                internal = fixed;
                 storage = obj;
                 p->GetUnsignedLargeIntegerValue(WPD_STORAGE_FREE_SPACE_IN_BYTES, &space);
             }

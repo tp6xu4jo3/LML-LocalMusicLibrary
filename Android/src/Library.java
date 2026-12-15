@@ -28,28 +28,48 @@ final class Library {
     if (!id.endsWith(":Music/LML")) throw new IOException("請選擇內部儲存空間的 Music/LML");
     list("", id);
     for (String dir : new String[] { "State", "Audio", "Covers", "Updates" }) {
-      if (!docs.containsKey(dir)) throw new IOException("請先在電腦完成同步");
+      if (!docs.containsKey(dir)) {
+        Uri folder = DocumentsContract.createDocument(
+          resolver,
+          DocumentsContract.buildDocumentUriUsingTree(tree, id),
+          DocumentsContract.Document.MIME_TYPE_DIR,
+          dir
+        );
+        if (folder == null) throw new IOException("無法建立 " + dir);
+        docs.put(dir, folder);
+      }
       list(dir + "/", DocumentsContract.getDocumentId(docs.get(dir)));
     }
     root = latest("pc");
-    if (root == null) throw new IOException("請等待電腦完成第一次同步");
     JSONObject phone = latest("edit");
-    db = root.getJSONObject("library");
-    if (phone != null && phone.getJSONObject("library").optLong("modified") > db.optLong("modified")) {
-      JSONObject changes = phone.getJSONObject("library");
-      for (String key : new String[] { "modified", "albums", "playlists", "artistCovers" }) db.put(
-        key,
-        changes.get(key)
+    if (
+      phone != null &&
+      (root == null ||
+        phone.getJSONObject("library").optLong("modified") >
+        root.getJSONObject("library").optLong("modified"))
+    ) root = phone;
+    if (root == null) {
+      if (
+        docs.keySet().stream().anyMatch(k -> k.startsWith("State/pc-") || k.startsWith("State/edit-"))
+      ) throw new IOException("曲庫索引不完整");
+      root = new JSONObject(
+        "{\"files\":{},\"library\":{\"version\":1,\"modified\":0,\"artistCovers\":{},\"tracks\":[],\"albums\":[],\"singles\":[],\"playlists\":[]}}"
       );
     }
+    db = root.getJSONObject("library");
+    rebuildTracks();
+    String marker = "State/installed-" + installed + ".txt";
+    if (!docs.containsKey(marker)) write(marker, new byte[] { 49 }, "text/plain");
+  }
+
+  void rebuildTracks() throws Exception {
+    tracks.clear();
     JSONArray songs = db.getJSONArray("tracks");
     for (int i = 0; i < songs.length(); i++) {
       JSONObject t = songs.getJSONObject(i);
       tracks.put(t.getString("id"), t);
     }
     rebuildCovers();
-    String marker = "State/installed-" + installed + ".txt";
-    if (!docs.containsKey(marker)) write(marker, new byte[] { 49 }, "text/plain");
   }
 
   void rebuildCovers() {
@@ -166,6 +186,6 @@ final class Library {
         docs.remove(name);
       } catch (Exception ignored) {}
     }
-    rebuildCovers();
+    rebuildTracks();
   }
 }

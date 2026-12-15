@@ -119,7 +119,7 @@ public class Playback extends Service {
         shuffle,
         i.getStringArrayListExtra("order")
       );
-      load(i.getIntExtra("offset", 0));
+      load(i.getIntExtra("offset", 0), i.getBooleanExtra("paused", false));
     } else if ("toggle".equals(a)) toggle();
     else if ("next".equals(a)) step(1);
     else if ("prev".equals(a)) step(-1);
@@ -127,6 +127,10 @@ public class Playback extends Service {
   }
 
   void load(int offset) {
+    load(offset, false);
+  }
+
+  void load(int offset, boolean paused) {
     if (player != null) player.release();
     ready = playing = resume = false;
     player = new MediaPlayer();
@@ -137,8 +141,9 @@ public class Playback extends Service {
       player.setDataSource(this, lib.song(id()));
       player.setOnPreparedListener(p -> {
         ready = true;
-        if (offset > 0) p.seekTo(offset);
-        play();
+        if (offset > 0) p.seekTo(offset, MediaPlayer.SEEK_CLOSEST);
+        if (!paused) play();
+        else update();
       });
       player.setOnCompletionListener(p -> {
         if (repeat == 2) {
@@ -187,7 +192,11 @@ public class Playback extends Service {
 
   void seek(int ms) {
     if (ready) {
-      player.seekTo(ms);
+      player.seekTo(ms, MediaPlayer.SEEK_CLOSEST);
+      player.setOnSeekCompleteListener(mp -> {
+        remember();
+        update();
+      });
       update();
     }
   }

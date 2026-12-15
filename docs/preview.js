@@ -1,0 +1,120 @@
+'use strict'
+// In-memory host for the same UI as the desktop app.
+window.previewHost = (() => {
+  let db, notify
+  const art = new Map()
+  const url = (path) =>
+    path.startsWith('Music/Audio/')
+      ? 'sample/' + encodeURIComponent(path.split('/').pop())
+      : art.get(path.split('/').pop()) || design(2)
+  const emit = (data) => notify({ data: structuredClone(data) })
+  const show = () => emit({ library: db, missing: [] })
+  function remove(ids) {
+    db.tracks = db.tracks.filter((t) => !ids.includes(t.id))
+    db.albums.forEach((a) => (a.entries = a.entries.filter((e) => !ids.includes(e.trackId))))
+    db.playlists.forEach((l) => (l.trackIds = l.trackIds.filter((id) => !ids.includes(id))))
+  }
+  async function postMessage(m) {
+    switch (m.cmd) {
+      case 'scan': {
+        const record = await fetch('sample/album.json').then((r) => r.json())
+        const tracks = record.tracks.map((t, i) => ({ ...t, cover: 'track' + i, name: t.title }))
+        tracks.forEach((t, i) => art.set(t.cover, design(i % 6)))
+        art.set('album', design(4))
+        art.set('artist', design(1))
+        db = {
+          tracks,
+          artistCovers: { [record.artist]: 'artist' },
+          singles: [],
+          albums: [
+            {
+              id: 'lml_preview',
+              title: record.title,
+              artist: record.artist,
+              cover: 'album',
+              entries: tracks.map((t, i) => ({ trackId: t.id, number: i + 1 })),
+            },
+          ],
+          playlists: [
+            { id: 'first', title: '午後選曲', art: 3, trackIds: tracks.slice(0, 5).map((t) => t.id) },
+          ],
+        }
+        show()
+        return
+      }
+      case 'save':
+        db.playlists = JSON.parse(m.value)
+        if (m.image) {
+          art.set(m.uploadId, 'data:image/jpeg;base64,' + m.image)
+          db.playlists.find((x) => x.id === m.uploadId).cover = m.uploadId
+        }
+        break
+      case 'lyrics':
+        db.tracks.find((t) => t.id === m.id).lyrics = m.value
+        return emit({ notice: '歌詞暫存於此分頁' })
+      case 'sync':
+        if (m.mode !== 'scan') return emit({ syncEnd: '預覽完成，沒有傳送檔案。' })
+        return emit({
+          exchange: {
+            pc: db,
+            phone: {
+              tracks: [],
+              albums: [],
+              artistCovers: {},
+              playlists: [{ id: 'local', title: '手機收藏', trackIds: [] }],
+            },
+          },
+        })
+      case 'download':
+        return emit({ failure: '預覽版僅展示下載介面' })
+      case 'mini':
+        return emit({ mini: mini.hidden })
+      case 'max':
+        if (document.fullscreenElement) document.exitFullscreen()
+        else document.documentElement.requestFullscreen().catch(() => {})
+        return
+      case 'min':
+      case 'close':
+        return emit({ notice: '預覽版請使用瀏覽器的視窗控制' })
+      case 'deleteSource':
+        remove([m.id])
+        break
+      case 'deleteAlbum':
+        db.albums = db.albums.filter((a) => a.id !== m.id)
+        if (m.mode === 'sources') remove(JSON.parse(m.tracks))
+        break
+      case 'batchTracks':
+        if (m.mode === 'delete') remove(JSON.parse(m.value))
+        else for (const t of db.tracks) t.title = JSON.parse(m.value)[t.id] || t.title
+        break
+      case 'changeArtist':
+        if (m.name) {
+          for (const t of [...db.tracks, ...db.albums]) if (t.artist === m.artist) t.artist = m.name
+          emit({ renamedArtist: m.artist, newName: m.name })
+        } else {
+          remove(JSON.parse(m.tracks))
+          db.albums = []
+          go('home')
+        }
+        break
+      case 'editSong':
+        Object.assign(
+          db.tracks.find((t) => t.id === m.id),
+          { title: m.title, artist: m.artist },
+        )
+        break
+      case 'cover':
+        art.set(m.folder, 'data:image/jpeg;base64,' + m.image)
+        if (m.kind === 'artist') db.artistCovers[m.folder] = m.folder
+        else [...db.albums, ...db.tracks].find((x) => x.id === m.folder).cover = m.folder
+        emit({ coverSaved: true })
+        break
+      case 'decode':
+        return emit({ notice: '瀏覽器無法播放此音檔' })
+      default:
+        return
+    }
+    show()
+  }
+  return { postMessage, url, addEventListener: (_, fn) => (notify = fn) }
+})()

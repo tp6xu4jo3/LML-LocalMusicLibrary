@@ -15,9 +15,42 @@ $tiles=foreach($offset in 0,132){
 $tiles+='<polygon points="264,112 312,64 360,112 312,160"/>'
 $symbol='<svg class="symbol" viewBox="0 0 360 160" fill="currentColor" aria-hidden="true">'+($tiles -join '')+'</svg>'
 $mark=[xml]$symbol
-$updated=$header -replace '<svg class="symbol".*?</svg>',$symbol
-if($header -ne $updated){Set-Content 'LML.app/ui/index.html' -Value $updated -NoNewline -Encoding utf8NoBOM}
-$ink=[Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(136,236,222))
+$ink=[Drawing.Drawing2D.LinearGradientBrush]::new([Drawing.Point]::new(28,48),[Drawing.Point]::new(213,200),[Drawing.Color]::Aqua,[Drawing.Color]::Blue)
+$blend=[Drawing.Drawing2D.ColorBlend]::new(5)
+$blend.Colors=[Drawing.Color[]]@('#4651c4','#37a9d3','#74ffdf','#40c5d7','#a892ff'|ForEach-Object{[Drawing.ColorTranslator]::FromHtml($_)})
+$blend.Positions=[single[]]@(0,.24,.54,.77,1)
+$ink.InterpolationColors=$blend
+function Draw-Mark($g){
+ $mask=[Drawing.Drawing2D.GraphicsPath]::new()
+ foreach($shape in $mark.svg.polygon){
+  $poly=foreach($pair in $shape.points.Split(' ')){$x,$y=$pair.Split(','); [Drawing.PointF]::new((20+0.6*[double]$x),(80+0.6*[double]$y))}
+  $mask.AddPolygon([Drawing.PointF[]]$poly)
+ }
+ $g.FillPath($ink,$mask)
+ $g.SetClip($mask)
+ $pen=[Drawing.Pen]::new([Drawing.Color]::FromArgb(152,5,21,44),1.6)
+ for($i=-10;$i -le 33;$i++){
+  $y=62+$i*4.65
+  $g.DrawBezier($pen,5,$y,80,($y-42+$i*4),165,($y+70-$i*5),256,($y-10))
+ }
+ $pen.Dispose();$mask.Dispose();$g.ResetClip()
+}
+$front=[Drawing.Bitmap]::new(1200,1200)
+$ctx=[Drawing.Graphics]::FromImage($front)
+$ctx.SmoothingMode='AntiAlias'
+$ctx.TranslateTransform(173,173)
+$ctx.ScaleTransform(3.33333,3.33333)
+Draw-Mark $ctx
+$front.Save("$PWD\Android\res\drawable\symbol.png",[Drawing.Imaging.ImageFormat]::Png)
+$ctx.Dispose();$front.Dispose()
+$logo=[Drawing.Bitmap]::new(1080,480)
+$ctx=[Drawing.Graphics]::FromImage($logo)
+$ctx.SmoothingMode='AntiAlias'
+$ctx.TranslateTransform(-100,-400)
+$ctx.ScaleTransform(5,5)
+Draw-Mark $ctx
+$logo.Save("$PWD\LML.app\ui\mark.png",[Drawing.Imaging.ImageFormat]::Png)
+$ctx.Dispose();$logo.Dispose()
 $sizes=16,20,24,32,40,48,64,96,128,256
 $images=foreach($size in $sizes){
 $b=[Drawing.Bitmap]::new($size*4,$size*4)
@@ -28,10 +61,7 @@ $bg=[Drawing.Drawing2D.GraphicsPath]::new()
 foreach($a in @(@(0,0,180),@(152,0,270),@(152,152,0),@(0,152,90))){$bg.AddArc($a[0],$a[1],104,104,$a[2],90)}
 $bg.CloseFigure()
 $g.FillPath([Drawing.Brushes]::Black,$bg)
-foreach($shape in $mark.svg.polygon){
- $poly=foreach($pair in $shape.points.Split(' ')){$x,$y=$pair.Split(','); [Drawing.PointF]::new((20+0.6*[double]$x),(80+0.6*[double]$y))}
- $g.FillPolygon($ink,[Drawing.PointF[]]$poly)
-}
+Draw-Mark $g
 $ms=[IO.MemoryStream]::new()
 $small=[Drawing.Bitmap]::new($size,$size)
 $sg=[Drawing.Graphics]::FromImage($small)
@@ -62,10 +92,11 @@ if(!$version){throw 'Missing release number'}
 [assembly:System.Reflection.AssemblyInformationalVersion("$version")]
 [assembly:System.Reflection.AssemblyProduct("Local Music Library")]
 "@ | Set-Content 'LML.app/src/Version.cs' -Encoding utf8NoBOM
-& "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:LML.app\src\LML.ico /out:LML.new.exe /r:Microsoft.VisualBasic.dll /r:System.Web.Extensions.dll /r:LML.app\Microsoft.Web.WebView2.Core.dll /r:LML.app\Microsoft.Web.WebView2.WinForms.dll LML.app\src\LML.cs LML.app\src\Library.cs LML.app\src\Sync.cs LML.app\src\Version.cs
+& "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:LML.app\src\LML.ico /out:LML.new.exe /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:Microsoft.VisualBasic.dll /r:System.Web.Extensions.dll /r:LML.app\Microsoft.Web.WebView2.Core.dll /r:LML.app\Microsoft.Web.WebView2.WinForms.dll LML.app\src\LML.cs LML.app\src\Tools.cs LML.app\src\Library.cs LML.app\src\Sync.cs LML.app\src\Version.cs
 if($LASTEXITCODE){throw "LML build failed"}
 if(Test-Path LML.exe){
  [IO.File]::Replace("$PWD\LML.new.exe","$PWD\LML.exe",[NullString]::Value)
 }else{Rename-Item LML.new.exe LML.exe}
-Copy-Item LML.app/ui/shared.js docs/shared.js -Force
+Copy-Item LML.app/src/LML.ico docs/favicon.ico -Force
+& "$PSScriptRoot/preview.ps1"
 } finally { Pop-Location }

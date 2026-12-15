@@ -1,3 +1,3 @@
-[assembly:System.Reflection.AssemblyFileVersion("1.4.3.0")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.4.3")]
+[assembly:System.Reflection.AssemblyFileVersion("2.0.0.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("2.0.0")]
 [assembly:System.Reflection.AssemblyProduct("Local Music Library")]

@@ -1,163 +1,114 @@
 'use strict'
-const $ = (s) => document.querySelector(s),
-  audio = $('audio'),
-  canvas = $('canvas'),
-  g = canvas.getContext('2d')
-const tracks = [],
-  swatches = ['珊瑚', '湛藍', '暖橙', '紫羅蘭', '薄荷', '銀白']
-let ctx,
-  analyser,
-  fft,
-  index = -1
-for (const id of ['shuffle', 'prev', 'play', 'next', 'repeat', 'sound']) $('#' + id).innerHTML = icon(id)
-$('#add').insertAdjacentHTML('afterbegin', icon('plus'))
-for (const [n, label] of swatches.entries()) {
-  const b = document.createElement('button')
-  b.innerHTML = '<img alt="" src="' + design(n) + '">'
-  b.setAttribute('aria-label', label)
-  b.onclick = () => theme(n)
-  $('.palette').append(b)
+let mx = 0.7,
+  my = 0.5
+document.onpointermove = (e) => {
+  mx = e.clientX / innerWidth
+  my = e.clientY / innerHeight
+  const el = e.target.closest('.album')
+  if (el) {
+    const b = el.getBoundingClientRect()
+    el.style.setProperty('--rx', ((e.clientY - b.y) / b.height - 0.5) * -9 + 'deg')
+    el.style.setProperty('--ry', ((e.clientX - b.x) / b.width - 0.5) * 10 + 'deg')
+  }
 }
-function theme(n) {
-  pattern = n
-  document.body.style.setProperty('--glow', palettes[n][0])
-  $('.now img').src = design(n)
-  Array.from($('.palette').children).forEach((b, i) => b.setAttribute('aria-pressed', i === n))
-}
-theme(1)
-function draw(ms) {
-  requestAnimationFrame(draw)
-  if (document.hidden || ms - lastFrame < (audio.paused ? 50 : 22)) return
+audio.addEventListener('seeking', resetDrums)
+audio.addEventListener('emptied', resetDrums)
+audio.addEventListener('pause', resetDrums)
+function animate(ms) {
+  requestAnimationFrame(animate)
+  if (document.hidden) return
+  // Sample short attacks even on frames skipped by the canvas render limit.
+  if (analyser && !audio.paused && !audio.seeking && audio.readyState >= 2) detectDrums(ms)
+  if (ms - lastFrame < (audio.paused ? 42 : 22)) return
+  const compact = !mini.hidden,
+    hero = !compact && stage.hidden
+  const canvas = compact ? $('#mini canvas') : hero ? $('.hero canvas') : $('#stage canvas')
+  if (!canvas || !canvas.clientWidth) return
   const dt = Math.min(80, ms - lastFrame)
   lastFrame = ms
-  if (analyser && !audio.paused && audio.readyState >= 2) detectDrums(ms)
   spectrum(dt, ms)
   phase += dt * (0.00048 + bass * 0.0006 + mid * 0.00095 + pulse * 0.0012)
-  const w = canvas.clientWidth,
+  px += (mx - px) * 0.065
+  py += (my - py) * 0.065
+  const d = Math.min(devicePixelRatio, 1.6),
+    w = canvas.clientWidth,
     h = canvas.clientHeight,
-    d = Math.min(devicePixelRatio, 1.6)
+    g = canvas.getContext('2d')
   if (canvas.width !== Math.floor(w * d) || canvas.height !== Math.floor(h * d)) {
     canvas.width = w * d
     canvas.height = h * d
   }
   g.setTransform(d, 0, 0, d, 0, 0)
   g.clearRect(0, 0, w, h)
-  drawImmersion(g, w, h, false, ms)
+  if (!hero) return drawImmersion(g, w, h, compact, ms)
+  drawLibraryWave(g, w, h, dt, ms)
 }
-requestAnimationFrame(draw)
-function connect() {
-  if (!ctx) {
-    ctx = new AudioContext()
-    const source = ctx.createMediaElementSource(audio)
-    analyser = ctx.createAnalyser()
-    analyser.fftSize = 2048
-    analyser.smoothingTimeConstant = 0.45
-    fft = new Uint8Array(analyser.frequencyBinCount)
-    source.connect(analyser).connect(ctx.destination)
-    drum.sensor = ctx.createAnalyser()
-    drum.sensor.smoothingTimeConstant = 0
-    drum.bins = new Float32Array(drum.sensor.frequencyBinCount)
-    source.connect(drum.sensor)
+// A continuous colour loop shared by both open ribbons. Silver is a fine highlight.
+// Draw only the draggable thumb. Keep native wheel, touch and keyboard scrolling.
+function overlayScroll(box, content = box) {
+  const thumb = document.createElement('span')
+  thumb.className = 'scrollThumb'
+  thumb.setAttribute('aria-hidden', 'true')
+  const inset = box === modal ? 14 : 5
+  let travel = 0,
+    range = 0,
+    dragStart = null
+  function position() {
+    if (!range) return
+    const scroll = Math.min(range, Math.max(0, box.scrollTop))
+    thumb.style.top = scroll + inset + (travel * scroll) / range + 'px'
   }
-  ctx.resume()
-}
-function sync() {
-  $('#play').innerHTML = icon(audio.paused ? 'play' : 'pause')
-  $('#play').setAttribute('aria-label', audio.paused ? '播放' : '暫停')
-  $('#state').textContent = index < 0 ? 'LOCAL MUSIC LIBRARY' : audio.paused ? 'PAUSED' : 'NOW PLAYING'
-  for (const b of document.querySelectorAll('.controls button,#seek')) b.disabled = index < 0
-}
-sync()
-audio.onpause = audio.onplaying = sync
-audio.onseeking = resetDrums
-async function play(i) {
-  if (!tracks[i]) return
-  if (i !== index) {
-    const track = tracks[i]
-    index = i
-    audio.src = track.url
-    resetDrums()
-    theme(i % 6)
-    $('h1').textContent = $('strong').textContent = track.name
-    $('#message').textContent = '本機音樂'
-    tracks.forEach((t, j) => t.row.setAttribute('aria-current', i === j))
-    sync()
+  function measure() {
+    // Exclude the old thumb from scrollHeight when the list shrinks.
+    thumb.style.top = '0'
+    const height = box.clientHeight
+    range = Math.max(0, box.scrollHeight - height)
+    const space = height - inset * 2
+    if (!range || space <= 0) {
+      thumb.remove()
+      return
+    }
+    const length = Math.min(space * 0.85, Math.max(28, (space * height) / box.scrollHeight))
+    travel = space - length
+    thumb.style.height = length + 'px'
+    if (thumb.parentNode !== box) box.append(thumb)
+    position()
   }
-  try {
-    connect()
-    await audio.play()
-  } catch (e) {
-    if (e.name !== 'AbortError') $('#message').textContent = '無法播放，請改選瀏覽器支援的音檔。'
+  thumb.onpointerdown = (e) => {
+    if (e.button !== 0 || !e.isPrimary || !travel) return
+    e.preventDefault()
+    dragStart = { id: e.pointerId, y: e.clientY, scroll: box.scrollTop }
+    thumb.setPointerCapture(e.pointerId)
+    thumb.classList.add('held')
+  }
+  thumb.onpointermove = (e) => {
+    if (e.pointerId !== dragStart?.id || !travel) return
+    box.scrollTop = dragStart.scroll + ((e.clientY - dragStart.y) * range) / travel
+    position()
+  }
+  thumb.onlostpointercapture = () => {
+    dragStart = null
+    thumb.classList.remove('held')
+  }
+  box.addEventListener('scroll', position, { passive: true })
+  const sizes = new ResizeObserver(measure)
+  sizes.observe(box)
+  if (content !== box) sizes.observe(content)
+  else {
+    const changes = new MutationObserver((records) => {
+      if (
+        records.some(
+          (r) => r.type === 'attributes' || [...r.addedNodes, ...r.removedNodes].some((n) => n !== thumb),
+        )
+      )
+        measure()
+    })
+    changes.observe(box, { childList: true, subtree: true, attributeFilter: ['open', 'hidden'] })
+    box.addEventListener('load', measure, true)
   }
 }
-function add(files) {
-  const list = Array.from(files).filter(
-    (f) => f.type.startsWith('audio/') || /\.(mp3|wav|ogg|opus|m4a|flac|aac)$/i.test(f.name),
-  )
-  if (!list.length) {
-    $('#message').textContent = '請選取音檔，例如 MP3 或 WAV。'
-    return
-  }
-  const start = tracks.length
-  for (const file of list) {
-    const i = tracks.length,
-      name = file.name.replace(/\.[^.]+$/, '')
-    const row = document.createElement('button')
-    row.innerHTML = '<img alt="" src="' + design(i % 6) + '"><span>' + esc(name) + '</span>'
-    row.onclick = () => play(i)
-    $('#songs').append(row)
-    tracks.push({ row, name, url: URL.createObjectURL(file) })
-  }
-  document.body.classList.add('loaded')
-  $('.queue').hidden = false
-  $('#count').textContent = tracks.length + ' 首'
-  play(start)
-}
-$('#add').onclick = () => $('#files').click()
-$('#files').onchange = (e) => {
-  add(e.target.files)
-  e.target.value = ''
-}
-document.ondragover = (e) => {
-  e.preventDefault()
-  document.body.classList.add('drag')
-}
-document.ondragleave = () => document.body.classList.remove('drag')
-document.ondrop = (e) => {
-  e.preventDefault()
-  document.body.classList.remove('drag')
-  add(e.dataTransfer.files)
-}
-function step(d) {
-  const n = tracks.length
-  if (n > 1 && $('#shuffle').ariaPressed === 'true') d = 1 + Math.floor(Math.random() * (n - 1))
-  play((index + d + n) % n)
-}
-$('#play').onclick = () => (audio.paused ? play(index) : audio.pause())
-$('#next').onclick = audio.onended = () => step(1)
-$('#prev').onclick = () => step(-1)
-$('#shuffle').onclick = (e) => (e.currentTarget.ariaPressed = e.currentTarget.ariaPressed !== 'true')
-$('#repeat').onclick = (e) => (e.currentTarget.ariaPressed = audio.loop = !audio.loop)
-$('#sound').onclick = () => {
-  audio.muted = !audio.muted
-  if (!audio.volume) audio.volume = 0.8
-}
-audio.onvolumechange = () => {
-  $('#volume').value = audio.muted ? 0 : audio.volume
-  $('#sound').innerHTML = icon(audio.muted || !audio.volume ? 'mute' : 'sound')
-  $('#sound').setAttribute('aria-label', audio.muted ? '取消靜音' : '靜音')
-}
-$('#volume').oninput = (e) => {
-  audio.muted = false
-  audio.volume = +e.target.value
-}
-audio.volume = 0.8
-audio.ontimeupdate = audio.ondurationchange = () => {
-  const duration = Number.isFinite(audio.duration) ? audio.duration : 0
-  $('time').textContent = time(audio.currentTime)
-  $('time:last-child').textContent = time(duration)
-  $('#seek').value = duration ? audio.currentTime / duration : 0
-}
-$('#seek').oninput = (e) => {
-  if (Number.isFinite(audio.duration)) audio.currentTime = audio.duration * e.target.value
-}
+overlayScroll($('main'), page)
+overlayScroll(modal)
+overlayScroll(flyout)
+requestAnimationFrame(animate)
+send('scan')

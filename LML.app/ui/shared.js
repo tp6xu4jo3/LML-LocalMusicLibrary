@@ -1,5 +1,7 @@
 'use strict'
 const paths = {
+  lyrics: 'M4 5h16M4 10h12M4 15h7M4 20h5M18 19V9l4 2M18 19a3 2 0 1 1-6 0 3 2 0 1 1 6 0',
+  pencil: 'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4',
   phone: 'M3 10a9 9 0 0 1 15-5l3 3m0-6v6h-6M21 14a9 9 0 0 1-15 5l-3-3m0 6v-6h6',
   check: 'M5.5 12.5l4.25 4.25L18.5 8',
   more: 'M5 12h.3M12 12h.3M19 12h.3',
@@ -234,11 +236,15 @@ function beatZoom(ms) {
 }
 function drawImmersion(g, w, h, compact, ms) {
   g.save()
-  g.translate(w * (0.5 + 0.046 * (px - 0.5)), h * ((compact ? 0.38 : 0.48) + 0.04 * (py - 0.5)))
-  const size = compact ? w * 0.355 : Math.min(w * 0.47, h * 0.86)
+  const immersive = g.canvas.closest('.immersed,.verseFull')
+  if (immersive) {
+    g.translate(w / 2, h / 2)
+    if (w > h) g.scale(Math.min(1.55, w / h), 1)
+  } else g.translate(w * (0.5 + 0.046 * (px - 0.5)), h * ((compact ? 0.38 : 0.48) + 0.04 * (py - 0.5)))
+  const size = compact ? w * 0.355 : immersive ? Math.min(w * 0.77, h * 0.46) : Math.min(w * 0.49, h * 0.85)
   const zoom = beatZoom(ms)
   g.scale(zoom, zoom)
-  lightOrbits(g, pattern, phase * 0.64, twist, levels, size, compact ? 156 : 220, (px - 0.5) * 0.32)
+  lightOrbits(g, pattern, phase * 0.64, twist, levels, size, compact ? 156 : 264, (px - 0.5) * 0.32)
   g.restore()
 }
 
@@ -298,10 +304,10 @@ function drawLibraryWave(g, w, h, dt, ms) {
     const count = layer ? 32 : 46
     for (let j = 0; j < count; j++) {
       const u = j / (count - 1),
-        k = 2 * u - 1,
         light = j % 9 === 0
-      const twist = Math.sin(k * 1.58 + layer * 0.86),
-        arc = Math.cos(k * 1.58 + layer * 0.86)
+      const theta = u * tau + layer * 0.86 + t * 0.22,
+        twist = Math.sin(theta),
+        arc = Math.cos(theta)
       const power = strandPower(levels, j / count)
       const spread = 0.154 * twist
       const lift = 1 + 0.25 * power
@@ -309,14 +315,14 @@ function drawLibraryWave(g, w, h, dt, ms) {
       g.beginPath()
       for (const [x, base, crest, fold, a, b, c] of curves) {
         const wave = layer
-          ? -0.61 * crest + fold * arc + 0.11 * twist * c + 0.13 * k * b
-          : crest * arc + spread * a + fold * 0.68 + 0.115 * k * b
+          ? -0.61 * crest + fold * arc + 0.11 * twist * c + 0.13 * arc * b
+          : crest * (0.85 + 0.33 * arc) + spread * a + fold * 0.68 + 0.105 * arc * b
         const y = base + lift * wave + ripple * (arc * b + twist * c)
         g.lineTo(x, h * y)
       }
       g.strokeStyle = light ? palettes[5][1] : gradient
       g.lineWidth = light ? 0.88 : 0.76
-      g.globalAlpha = (layer ? 0.19 : 0.3) * (0.65 + 0.65 * u) * (light ? 0.72 : 1) * (1 + 0.22 * power)
+      g.globalAlpha = (layer ? 0.19 : 0.3) * (0.85 + 0.38 * arc) * (light ? 0.72 : 1) * (1 + 0.22 * power)
       g.stroke()
     }
   }

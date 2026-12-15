@@ -263,7 +263,7 @@ partial class Player : Form
                                                       CoreWebView2HostResourceAccessKind.Deny);
                 web.NavigationStarting += (a, b) => b.Cancel = b.Uri != url;
                 web.NewWindowRequested += (a, b) => b.Handled = true;
-                WatchPhone();
+
                 web.WebMessageReceived += async (a, b) =>
                 {
                     if (b.Source == url)
@@ -342,6 +342,7 @@ partial class Player : Form
     }
     void Post(object o)
     {
+        if (!IsDisposed && InvokeRequired) { BeginInvoke(new Action(()=>Post(o))); return; }
         if (!IsDisposed && web != null)
             web.PostWebMessageAsJson(Json.Serialize(o));
     }
@@ -384,21 +385,17 @@ partial class Player : Form
             return;
         switch (m["cmd"])
         {
-        case "deferPhone":
-            connected = false;
-            break;
-        case "restoreSync":
-            if (!busy && RestoreShared())
-            {
-                await RefreshLibrary();
-                Post(new { notice = "已還原管理資料，下次接線時會同步至手機" });
+        case "lyrics":
+            lock (dbLock) {
+                var library = ReadDb();
+                library.tracks.Single(t=>t.id==m["id"]).lyrics=m["value"];
+                WriteDb(library,true);
             }
+            Post(new {notice="歌詞已儲存"});
             break;
         case "sync":
-            if (!busy)
-                await StartSync(m.ContainsKey("auto") && m["auto"] == "1", m.ContainsKey("automatic"));
-            else
-                Post(new { syncEnd = "請等待下載完成，測試模式無法連接手機" });
+            if (!busy) await StartSync(m);
+            else Post(new {syncEnd="請等待下載完成"});
             break;
         case "drag":
             ReleaseCapture();
@@ -470,6 +467,30 @@ partial class Player : Form
             await RefreshLibrary();
             Post(new { notice = "音源已移至資源回收筒" });
             break;
+        case "changeArtist":
+            if (busy)
+                throw new Exception("請先等候下載完成");
+            string artistError = null;
+            try
+            {
+                ChangeArtist(m["artist"], m["mode"], m["name"], Json.Deserialize<string[]>(m["albums"]),
+                             Json.Deserialize<string[]>(m["tracks"]));
+            }
+            catch (Exception ex)
+            {
+                artistError = ex.Message;
+            }
+            if (artistError == null && m["mode"] == "rename")
+                Post(new { renamedArtist = m["artist"], newName = m["name"].Trim() });
+            await RefreshLibrary();
+            if (artistError != null)
+            {
+                Post(new { error = artistError });
+                break;
+            }
+            Post(new { notice = m["mode"] == "rename" ? "已更新藝人名稱" :
+                m["mode"] == "artist" ? "已刪除藝人，專輯和音源均已保留" : "已刪除藝人及專輯，音源已移至資源回收筒" });
+            break;
         case "deleteAlbum":
             if (busy)
                 throw new Exception("請先等候下載完成");
@@ -509,6 +530,13 @@ partial class Player : Form
             busy = true;
             try
             {
+                if(MissingTools("yt-dlp","ffmpeg","ffprobe","deno").Length!=0){
+                    if(MessageBox.Show(this,"首次使用需從 GitHub 下載 yt-dlp、Deno、FFmpeg 元件（約 275 MB）。繼續？","LML",MessageBoxButtons.YesNo)!=DialogResult.Yes){
+                        Post(new {failure="已取消安裝元件"});return;
+                    }
+                    Post(new {status="正在下載與驗證元件…",added=0,skipped=0});
+                    await Task.Run(()=>InstallTools());
+                }
                 var results = new List<Result>();
                 var errors = new DownloadErrors(m["kind"] != "Singles");
                 string failure = null;

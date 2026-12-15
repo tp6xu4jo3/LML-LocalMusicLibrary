@@ -23,7 +23,7 @@ const names = (title, small) =>
   '<span class="cut"><b>' + esc(title) + '</b><small>' + esc(small) + '</small></span>'
 const title = (t) => t.title || t.name
 const brand = $('.brand')
-brand.dataset.a = 'home'
+brand.dataset.a = 'version'
 brand.setAttribute('role', 'button')
 let db,
   tracks = new Map(),
@@ -88,10 +88,20 @@ function receive(data, installed, available) {
   pendingOrder = null
   remix()
   $('#tools').innerHTML =
-    button('search', 'search', '搜尋') +
-    button('queue', 'queue', '播放佇列') +
-    button('settings', 'more', '設定')
+    button('search', 'search', '搜尋') + label('download', icon('download') + '下載', 'get')
   if (!tracks.has(current)) current = all[0] || ''
+  if (!current) {
+    stage.hidden = true
+    stage.replaceChildren()
+    footer.replaceChildren()
+  }
+  if (
+    (route === 'artist' && !artists.some((a) => a.name === subject)) ||
+    (['albums', 'playlists'].includes(route) && !group(route, subject))
+  ) {
+    route = 'home'
+    historyStack = []
+  }
   footer.hidden = !current
   draw()
   now()
@@ -195,7 +205,6 @@ function draw() {
       ' 個播放清單</p></div>' +
       playControls() +
       '</section>'
-    if (latest > version) html += label('settings', '有新版本可安裝 ' + icon('right'), 'update')
     html +=
       head('專輯', button('reload', 'refresh', '重新讀取', 'round')) + albumGrid(db.albums.slice().reverse())
     html +=
@@ -228,12 +237,15 @@ function draw() {
       (a.records.length ? a.records.length + ' 張專輯　·　' : '') +
       ids.length +
       ' 首歌曲</p></div></section>' +
-      playControls(true, true)
+      playControls(true, false)
     if (a.records.length) html += head('專輯') + albumGrid(a.records)
     html +=
       head(
         '歌曲',
-        '<button class="soloFilter" data-a="solo" aria-pressed="' + solo + '">只顯示單曲</button>',
+        button('select', 'check', '選取歌曲', 'round selectIcon') +
+          '<button class="soloFilter" data-a="solo" aria-pressed="' +
+          solo +
+          '">只顯示單曲</button>',
       ) + rows(ids)
   } else if (route === 'albums' || route === 'playlists') {
     const o = group(route, subject)
@@ -308,6 +320,11 @@ function back() {
     modal.close()
     return true
   }
+  if (Lyrics.back()) return true
+  if (stage.classList.contains('immersed')) {
+    focusSong(false)
+    return true
+  }
   if (!stage.hidden) {
     stage.hidden = true
     motion()
@@ -374,7 +391,13 @@ function now() {
     '</h2><small>' +
     artistLink(t.artist) +
     '　·　' +
-    esc(albumsBySong.get(current)?.title || '單曲') +
+    (albumsBySong.has(current)
+      ? '<span class="artistLink" data-a="albums" data-v="' +
+        esc(albumsBySong.get(current).id) +
+        '">' +
+        esc(albumsBySong.get(current).title) +
+        '</span>'
+      : '單曲') +
     '</small></div><div class="timeline"><input aria-label="播放進度" type="range" min="0" max="1000" value="0"><div><time></time><time></time></div></div><div class="controls">' +
     button('shuffle', 'shuffle', '隨機') +
     button('prev', 'prev', '上一首') +
@@ -382,18 +405,21 @@ function now() {
     button('next', 'next', '下一首') +
     button('repeat', 'repeat', '循環') +
     '</div>' +
-    label('queue', icon('queue') + '播放佇列', 'queueLink')
-  const seek = $('#stage input')
-  seek.oninput = () => {
-    dragging = true
-    progress(seek.value / 1000)
-  }
-  seek.onchange = () => {
-    dragging = false
-    clearMotion()
-    send('seek', { ms: Math.round((duration * seek.value) / 1000) })
-  }
-  seek.onpointercancel = () => (dragging = false)
+    '<div class="songLinks">' +
+    button('queue', 'queue', '播放佇列') +
+    button('lyrics', 'lyrics', '歌詞') +
+    '</div>'
+  bindScrub(
+    $('#stage input'),
+    (v) => {
+      dragging = true
+      progress(v / 1000)
+    },
+    (v) => {
+      dragging = false
+      seekMobile(Math.round((duration * v) / 1000))
+    },
+  )
   $$('.row').forEach((r) => r.classList.toggle('active', r.dataset.v === current))
   progress(position / Math.max(1, duration))
   modes()
@@ -419,7 +445,7 @@ function statusUpdate(id, playing, ms, total, shuffle, loop) {
   const next = tracks.has(id) ? id : all[0],
     changed = current !== next
   current = next
-  position = id ? ms : 0
+  if (!dragging && performance.now() > seekUntil) position = id ? ms : 0
   duration = total > 1 ? total : tracks.get(current).seconds * 1000
   hasService = total > 0
   if (id && total > 0) {
@@ -659,12 +685,20 @@ function chooseSongs() {
   )
 }
 function edit() {
-  if (route === 'artist') return menu(subject, [['更換藝人封面', preset]])
+  if (route === 'artist')
+    return menu(subject, [
+      ['原創封面', preset],
+      ['從本機選擇', () => pickLocal('artist', subject)],
+      ['重新命名', () => renameArtist(subject)],
+      ['刪除藝人', () => removeArtist(subject)],
+    ])
   const key = route,
     o = group(key, subject)
   if (key === 'albums')
     return menu(o.title, [
-      ['更換專輯封面', preset],
+      ['原創封面', preset],
+      ['從本機選擇', () => pickLocal('albums', subject)],
+      ['移除專輯，保留歌曲', () => removeRecords([], [subject])],
       [
         '重新命名',
         () =>
@@ -676,6 +710,7 @@ function edit() {
     ])
   menu(o.title, [
     ['編輯播放清單', () => editor(o)],
+    ['從本機選擇封面', () => pickLocal('playlists', o.id)],
     [
       '刪除播放清單',
       () =>
@@ -719,7 +754,33 @@ function toast(s) {
   toastTimer = setTimeout(() => (el.hidden = true), 2100)
 }
 function options(ids, inQueue = false) {
-  const items = [['加入播放清單', () => addSongs(ids)]]
+  const items = [
+    ['加入播放清單', () => addSongs(ids)],
+    ['從曲庫移除', () => removeRecords(ids)],
+  ]
+  if (ids.length > 1)
+    items.push([
+      '批次更改名稱',
+      () => {
+        show(
+          '編輯歌曲',
+          ids
+            .map(
+              (id) => '<input class="bulkName" maxlength="150" value="' + esc(title(tracks.get(id))) + '">',
+            )
+            .join('') + label('option', '儲存', 'pill'),
+          () => {
+            $$('.bulkName').forEach((field, n) => {
+              if (field.value.trim()) tracks.get(ids[n]).title = field.value.trim()
+            })
+            modal.close()
+            save('tracks')
+          },
+        )
+      },
+    ])
+  if (ids.length === 1)
+    items.push(['從本機選擇封面', () => pickLocal('tracks', ids[0])], ['編輯歌曲', () => renameSong(ids[0])])
   if (!inQueue && route === 'playlists') {
     const o = group(route, subject)
     items.push([
@@ -760,7 +821,21 @@ document.onclick = (e) => {
     return
   }
   const b = e.target.closest('[data-a]')
-  if (!b) return
+  if (!b) {
+    if (
+      !stage.hidden &&
+      stage.contains(e.target) &&
+      !e.target.closest('input,button,img,.meta,.timeline,.controls,.verses')
+    )
+      focusSong(!stage.classList.contains('immersed'))
+    return
+  }
+  if (b.dataset.a === 'version') {
+    toast('v2.0')
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => ($('#toast').hidden = true), 1000)
+    return
+  }
   const { a, v } = b.dataset
   if (a === 'choose' || a === 'reload') return send(a)
   if (!db) return
@@ -776,23 +851,11 @@ document.onclick = (e) => {
       break
     case 'art':
       break
-    case 'settings':
-      menu('LML  ·  v1', [
-        ['重新讀取同步資料', () => send('reload')],
-        ['選擇音樂庫', () => send('choose')],
-        [
-          '軟體更新',
-          () =>
-            show(
-              '軟體更新',
-              '<p>' +
-                (latest > version
-                  ? '請在「我的檔案」開啟 Music/LML/Updates/LML-' + latest + '.apk'
-                  : '目前已是電腦提供的最新版本。') +
-                '</p>',
-            ),
-        ],
-      ])
+    case 'download':
+      downloadDialog()
+      break
+    case 'lyrics':
+      Lyrics.toggle()
       break
     case 'search':
       promptName('搜尋歌曲、專輯或藝人', '', (q) => go('results', q))
@@ -971,3 +1034,138 @@ main.addEventListener('touchend', () => finishDrag())
 main.addEventListener('touchcancel', () => finishDrag(true))
 main.addEventListener('contextmenu', (e) => e.preventDefault())
 window.addEventListener('blur', () => finishDrag(true))
+
+let seekUntil = 0
+function seekMobile(ms) {
+  seekUntil = performance.now() + 650
+  position = ms
+  clearMotion()
+  progress(ms / Math.max(1, duration))
+  if (hasService) send('seek', { ms })
+  else send('play', { ids: initialOrder(), id: current, offset: ms, paused: true, repeat, shuffle: random })
+}
+function focusSong(on) {
+  stage.classList.toggle('immersed', on)
+  send('focus', { on })
+  motion()
+}
+new MutationObserver(() => {
+  if (stage.hidden && stage.classList.contains('immersed')) focusSong(false)
+  send('rotation', { open: !stage.hidden })
+}).observe(stage, { attributes: true, attributeFilter: ['hidden'] })
+function pickLocal(type, id) {
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = 'image/*'
+  input.onchange = async () => {
+    const file = input.files[0]
+    if (!file) return
+    try {
+      const bmp = await createImageBitmap(file)
+      const canvas = document.createElement('canvas'),
+        side = Math.min(bmp.width, bmp.height)
+      canvas.width = canvas.height = Math.min(1200, side)
+      canvas
+        .getContext('2d')
+        .drawImage(
+          bmp,
+          (bmp.width - side) / 2,
+          (bmp.height - side) / 2,
+          side,
+          side,
+          0,
+          0,
+          canvas.width,
+          canvas.height,
+        )
+      bmp.close()
+      send('preset', { type, id, jpeg: canvas.toDataURL('image/jpeg', 0.92).split(',')[1] })
+    } catch {
+      toast('無法開啟圖片')
+    }
+  }
+  input.click()
+}
+function updateNames() {
+  send('save', { tracks: db.tracks, albums: db.albums, artistCovers: db.artistCovers })
+}
+function renameSong(id) {
+  const t = tracks.get(id)
+  promptName('歌曲名稱', title(t), (name) =>
+    promptName('藝人', t.artist || '未指定藝人', (artist) => {
+      t.title = name
+      t.artist = artist
+      updateNames()
+    }),
+  )
+}
+function changeArtist(name, next) {
+  const key = next || '未指定藝人'
+  for (const record of [...db.tracks, ...db.albums]) if (record.artist === name) record.artist = key
+  if (next && db.artistCovers[name]) db.artistCovers[next] = db.artistCovers[name]
+  if (name !== key) delete db.artistCovers[name]
+  go('home')
+  updateNames()
+}
+function renameArtist(name) {
+  promptName('藝人名稱', name, (next) => changeArtist(name, next))
+}
+function removeArtist(name) {
+  menu('刪除「' + name + '」？', [
+    ['保留音源與專輯，改為未指定藝人', () => changeArtist(name, '')],
+    [
+      '從曲庫移除歌曲與專輯',
+      () =>
+        removeRecords(
+          db.tracks.filter((t) => t.artist === name).map((t) => t.id),
+          db.albums.filter((a) => a.artist === name).map((a) => a.id),
+        ),
+    ],
+  ])
+}
+function removeRecords(ids, albums = []) {
+  menu('確認從曲庫移除？', [
+    [
+      '確認移除',
+      () => {
+        db.tracks = db.tracks.filter((t) => !ids.includes(t.id))
+        db.albums = db.albums.filter((a) => !albums.includes(a.id))
+        db.singles = db.singles.filter((id) => !ids.includes(id))
+        for (const a of db.albums) a.entries = a.entries.filter((e) => !ids.includes(e.trackId))
+        for (const l of db.playlists) l.trackIds = l.trackIds.filter((id) => !ids.includes(id))
+        for (const t of db.tracks)
+          if (!db.singles.includes(t.id) && !db.albums.some((a) => a.entries.some((e) => e.trackId === t.id)))
+            db.singles.push(t.id)
+        go('home')
+        send('save', db)
+      },
+    ],
+  ])
+}
+function downloadDialog() {
+  show(
+    '下載音樂',
+    '<section class="importer"><input id="record" placeholder="專輯名稱（留空加入單曲）"><input id="performer" placeholder="藝人"><textarea rows="5" id="urls" placeholder="HTTPS 音檔網址，每行一首"></textarea><button class="pill" id="fetch">下載</button><button id="pick">匯入本機音檔</button><button id="demo">下載 LML Preview</button></section>',
+  )
+  const meta = () => ({ album: $('#record').value.trim(), artist: $('#performer').value.trim() })
+  $('#fetch').onclick = () => {
+    const urls = $('#urls').value.trim().split(/\s+/)
+    if (!urls.every((u) => /^https:\/\//i.test(u))) return toast('請貼上 HTTPS 音檔網址')
+    const video = urls.find((u) => /^https:\/\/([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(u))
+    if (video) {
+      send('external', { url: video })
+      return
+    }
+    send('download', { ...meta(), urls })
+    modal.close()
+    toast('正在下載音樂…')
+  }
+  $('#pick').onclick = () => {
+    send('import', meta())
+    modal.close()
+  }
+  $('#demo').onclick = () => {
+    send('demo')
+    modal.close()
+  }
+}

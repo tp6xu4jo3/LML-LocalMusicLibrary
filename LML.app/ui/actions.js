@@ -222,7 +222,20 @@ function action(a, i, anchor) {
       go('artist', returnArtist)
       break
     case 'artistMore':
-      options(selected, [['artistCover', '更換藝人封面']], anchor)
+      options(
+        selected,
+        [
+          ['renameArtist', '更改藝人名稱'],
+          ['artistCover', '更換藝人封面'],
+          ['askArtist', '刪除藝人', '', true],
+        ],
+        anchor,
+      )
+      break
+    case 'renameArtist':
+    case 'askArtist':
+      if (busy) return toast('請等待下載完成')
+      if (route === 'artist') artistDialog(selected, a === 'renameArtist')
       break
     case 'artistCover':
       coverEditor('artist', selected, selected, artists.find((a) => a.name === selected).image)
@@ -260,7 +273,7 @@ function action(a, i, anchor) {
         '編輯歌曲',
         '<small>歌曲名稱</small><input id="trackTitle" maxlength="160" value="' +
           esc(s.title) +
-          '"><small>藝人</small><input id="trackArtist" maxlength="120" value="' +
+          '"><small>藝人</small><input id="trackArtist" maxlength="120" placeholder="未指定藝人" value="' +
           esc(s.artist) +
           '"><button class="pill" data-a="saveSong" data-v="' +
           i +
@@ -271,7 +284,7 @@ function action(a, i, anchor) {
     case 'saveSong': {
       const title = $('#trackTitle').value.trim(),
         artist = $('#trackArtist').value.trim()
-      if (!title || !artist) return $(title ? '#trackArtist' : '#trackTitle').focus()
+      if (!title || (!artist && songs[i].artist)) return $(title ? '#trackArtist' : '#trackTitle').focus()
       modal.close()
       send('editSong', { id: songs[i].file, title, artist })
       break
@@ -344,22 +357,15 @@ function action(a, i, anchor) {
     case 'dismiss':
       modal.close()
       break
+    case 'lyrics':
+      if (current) {
+        stage.hidden = false
+        Lyrics.toggle()
+      }
+      break
     case 'phone':
       if (busy) return toast('請先等待下載完成')
-      dialog(
-        '手機同步',
-        '<p>請以 USB 連接一台 Samsung 手機，解鎖後選擇「傳輸檔案」。同步期間請勿在手機編輯。</p><p>歌曲由電腦傳到手機。播放清單、專輯和封面以最後修改的整份資料為準，舊版會備份至電腦。</p><label><input type="checkbox" id="autoPhone" ' +
-          (localStorage.syncAuto === '1' ? 'checked' : '') +
-          '> 連接已配對的手機時自動同步</label><div class="actions"><button class="pill" data-a="syncNow">開始同步</button></div><button class="restoreSync" data-a="restoreSync">還原管理資料備份</button>',
-      )
-      break
-    case 'restoreSync':
-      modal.close()
-      send('restoreSync')
-      break
-    case 'syncNow':
-      localStorage.syncAuto = $('#autoPhone').checked ? '1' : '0'
-      syncPhone()
+      syncPhone('scan')
       break
     case 'download':
       downloads()
@@ -476,12 +482,10 @@ function songMenu(i, anchor) {
     anchor,
   )
 }
-function askAlbum() {
-  const a = albums[selected],
-    ids = new Set(a.entries.map((e) => e.trackId))
+function sourceEffects(ids, excluded) {
   const effects = []
   for (const other of albums) {
-    if (other === a) continue
+    if (excluded.has(other)) continue
     const n = other.entries.filter((e) => ids.has(e.trackId)).length
     if (n)
       effects.push(
@@ -497,6 +501,108 @@ function askAlbum() {
   }
   const count = singles.filter((t) => ids.has(t.file)).length
   if (count) effects.push('單曲將少 ' + count + ' 首')
+  return effects
+}
+function artistDialog(artist, rename) {
+  const records = albums.filter((a) => a.artist === artist)
+  const ids = new Set()
+  for (const [id, credit] of trackCredits) if (credit === artist) ids.add(id)
+  const credited = ids.size
+  for (const a of records) for (const entry of a.entries) ids.add(entry.trackId)
+  const guests = ids.size - credited
+  const effects = sourceEffects(ids, new Set(records))
+  if (guests) effects.unshift('包含專輯內另有署名的 ' + guests + ' 份音源')
+  const missing = ids.size - songs.filter((s) => ids.has(s.file)).length
+  const summary =
+    '<p class="albumName">' +
+    esc(artist) +
+    ' · ' +
+    records.length +
+    ' 張專輯 · ' +
+    credited +
+    ' 首署名歌曲</p>'
+  const removeLabel = records.length ? '刪除藝人、專輯及音源' : '刪除藝人及音源'
+  const content = rename
+    ? '<label>新藝人名稱<input id="artistName" maxlength="120" autocomplete="off"></label>' +
+      '<small class="artistNote">同步更新歌曲與專輯的藝人名稱，並保留藝人封面。</small>'
+    : '<label class="albumOption"><input type="radio" name="artistMode" value="artist" checked>' +
+      '<span><strong>只刪除藝人</strong><small>移除藝人頁面和藝人封面，清除這位藝人的署名。保留專輯、音源和播放清單。</small></span></label>' +
+      '<label class="albumOption"><input type="radio" name="artistMode" value="sources"' +
+      (missing ? ' disabled' : '') +
+      '>' +
+      '<span><strong>' +
+      removeLabel +
+      '</strong><small>' +
+      (missing
+        ? '找不到 ' + missing + ' 份音源，請先補回檔案並重新掃描。'
+        : '包含名下專輯的所有曲目和該藝人的所有歌曲（含單曲）。共 ' +
+          ids.size +
+          ' 份音源將移至 Windows 資源回收筒。') +
+      '</small></span></label><section class="albumImpact" hidden>' +
+      effects.join('<br>') +
+      '</section>'
+  dialog(
+    rename ? '更改藝人名稱' : '刪除藝人',
+    summary +
+      content +
+      '<div class="actions"><button data-a="dismiss">取消</button><button id="confirmArtist" class="pill' +
+      (rename ? '' : ' danger') +
+      '">' +
+      (rename ? '儲存' : '只刪除藝人') +
+      '</button></div>',
+  )
+  const confirm = $('#confirmArtist'),
+    input = $('#artistName')
+  if (rename) {
+    input.value = artist
+    input.select()
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault()
+        confirm.click()
+      }
+    }
+  } else {
+    for (const option of $$('input[name=artistMode]'))
+      option.onchange = () => {
+        const all = option.value === 'sources'
+        modal.querySelector('.albumImpact').hidden = !all || !effects.length
+        confirm.textContent = all ? removeLabel : '只刪除藝人'
+      }
+  }
+  confirm.onclick = () => {
+    if (busy || phoneRunning || !modal.open || route !== 'artist' || selected !== artist) return
+    const mode = rename ? 'rename' : $('input[name=artistMode]:checked')?.value
+    const name = input?.value.trim() || ''
+    if (rename && !name) return input.focus()
+    if (rename && name === artist) return modal.close()
+    if (rename && artists.some((a) => a.name === name)) {
+      input.setCustomValidity('已有同名藝人，請使用其他名稱')
+      input.oninput = () => input.setCustomValidity('')
+      return input.reportValidity()
+    }
+    if (mode === 'sources' && missing) return
+    if (mode === 'sources' && ids.has(current?.file)) {
+      audio.pause()
+      audio.removeAttribute('src')
+      audio.load()
+      stage.hidden = true
+    }
+    modal.querySelectorAll('input,button').forEach((el) => (el.disabled = true))
+    confirm.textContent = '正在處理…'
+    send('changeArtist', {
+      artist,
+      mode,
+      name,
+      albums: JSON.stringify(records.map((a) => a.id)),
+      tracks: JSON.stringify([...ids]),
+    })
+  }
+}
+function askAlbum() {
+  const a = albums[selected],
+    ids = new Set(a.entries.map((e) => e.trackId))
+  const effects = sourceEffects(ids, new Set([a]))
   const option = (mode, title, text) =>
     '<label class="albumOption"><input type="radio" name="albumMode" value="' +
     mode +
@@ -666,6 +772,7 @@ query.oninput = () => {
   $('main').scrollTop = 0
 }
 document.onkeydown = (e) => {
+  if (e.target.closest('.lineEditor')) return
   if (!mini.hidden) {
     if (e.code === 'Space') {
       e.preventDefault()

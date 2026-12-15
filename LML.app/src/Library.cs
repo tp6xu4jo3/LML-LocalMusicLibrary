@@ -12,7 +12,7 @@ partial class Player
     public class Track
     {
         public string id, file, name, title, artist, hash, sourceHash, legacy = null;
-        public string cover;
+        public string cover, lyrics;
         public double seconds;
         public List<string> videos = new List<string>();
     }
@@ -246,10 +246,11 @@ partial class Player
         {
             var db = ReadDb();
             var t = db.tracks.Single(x => x.id == id);
-            if (String.IsNullOrWhiteSpace(title) || String.IsNullOrWhiteSpace(artist))
+            if (String.IsNullOrWhiteSpace(title) ||
+                (String.IsNullOrWhiteSpace(artist) && !String.IsNullOrWhiteSpace(t.artist)))
                 throw new Exception("請填寫歌曲名稱與藝人");
             t.title = t.name = title.Trim();
-            t.artist = artist.Trim();
+            t.artist = (artist ?? "").Trim();
             WriteDb(db);
         }
     }
@@ -267,7 +268,55 @@ partial class Player
                 l.coverAlbum = null;
         }
     }
-    void RemoveSources(Library db, HashSet<string> ids)
+    void ChangeArtist(string artist, string mode, string name, string[] expectedAlbums, string[] expectedTracks)
+    {
+        lock (dbLock)
+        {
+            var db = ReadDb();
+            var albums = db.albums.Where(a => a.artist == artist).ToList();
+            var tracks = db.tracks.Where(t => t.artist == artist).ToList();
+            var ids = new HashSet<string>(tracks.Select(t => t.id));
+            ids.UnionWith(albums.SelectMany(a => a.entries.Select(e => e.trackId)));
+            if (String.IsNullOrWhiteSpace(artist) || (albums.Count == 0 && tracks.Count == 0) ||
+                !new HashSet<string>(albums.Select(a => a.id)).SetEquals(expectedAlbums) ||
+                !ids.SetEquals(expectedTracks))
+                throw new Exception("藝人資料已變更，請重新確認");
+            if (mode == "sources" && ids.Count > 0)
+            {
+                RemoveSources(db, ids, artist);
+                return;
+            }
+            if (mode == "rename")
+            {
+                name = name.Trim();
+                if (name.Length == 0 || name.Length > 120)
+                    throw new Exception("請確認藝人名稱");
+                if (name == artist) return;
+                if (db.tracks.Any(t => t.artist == name) || db.albums.Any(a => a.artist == name) ||
+                    db.artistCovers.ContainsKey(name))
+                    throw new Exception("已有同名藝人，請使用其他名稱");
+                string cover;
+                if (db.artistCovers.TryGetValue(artist, out cover))
+                    db.artistCovers[name] = cover;
+            }
+            else if (mode == "artist" || mode == "sources")
+            {
+                name = "";
+                if (mode == "sources")
+                {
+                    db.albums.RemoveAll(a => a.artist == artist);
+                    foreach (var list in db.playlists)
+                        if (albums.Any(a => a.id == list.coverAlbum)) list.coverAlbum = null;
+                }
+            }
+            else throw new Exception("請確認藝人操作");
+            db.artistCovers.Remove(artist);
+            foreach (var t in tracks) t.artist = name;
+            foreach (var a in albums) a.artist = name;
+            WriteDb(db, true);
+        }
+    }
+    void RemoveSources(Library db, HashSet<string> ids, string artist = null)
     {
 
         var files = db.tracks.Where(t => ids.Contains(t.id)).ToList();
@@ -281,8 +330,9 @@ partial class Player
                 throw new Exception("無法刪除音源：" + t.title);
         }
         var original = Json.Serialize(db);
+        if (artist != null) db.artistCovers.Remove(artist);
         Detach(db, ids);
-        WriteDb(db);
+        WriteDb(db, artist != null);
         try
         {
             foreach (var t in files)
@@ -303,7 +353,7 @@ partial class Player
             var restored = Json.Deserialize<Library>(original);
             if (removed.Count > 0)
                 Detach(restored, removed);
-            WriteDb(restored);
+            WriteDb(restored, artist != null && removed.Count > 0);
             throw new IOException(
                 "刪除中斷，已回收 " + removed.Count + " / " + files.Count + " 份音源。" + e.Message, e);
         }

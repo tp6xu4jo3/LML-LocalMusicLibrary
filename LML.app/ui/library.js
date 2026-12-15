@@ -8,13 +8,14 @@ const audio = $('audio'),
   query = $('#query'),
   vol = $('#volume'),
   seek = $('#seek')
-const send = (cmd, o = {}) => chrome.webview.postMessage({ cmd, ...o })
+const host = window.previewHost || chrome.webview
+const send = (cmd, o = {}) => host.postMessage({ cmd, ...o })
 paths.mini = 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM12 11h6v6h-6z'
 paths.restore = 'M5 19L19 5M6 5H19V18'
 $$('[data-i]').forEach((i) =>
   i.replaceWith(document.createRange().createContextualFragment(icon(i.dataset.i))),
 )
-const src = (f) => '/' + f.split('/').map(encodeURIComponent).join('/')
+const src = (f) => (window.previewHost ? host.url(f) : '/' + f.split('/').map(encodeURIComponent).join('/'))
 let albums = [],
   songs = [],
   lists = [],
@@ -67,6 +68,7 @@ const shuffledCopy = (arr) => {
 const members = (l) => l.files.map((f) => songs.find((s) => s.file === f)).filter(Boolean)
 let singles = [],
   artistSingles = false
+let trackCredits = new Map()
 function library({ library: db, missing, importTools }) {
   if (choosing) {
     modal.close()
@@ -74,6 +76,7 @@ function library({ library: db, missing, importTools }) {
   }
   const prev = route === 'album' ? albums[selected]?.id : null
   const unavailable = new Set(missing)
+  trackCredits = new Map(db.tracks.map((t) => [t.id, t.artist]))
   const byId = new Map()
   songs = db.tracks
     .filter((t) => !unavailable.has(t.id))
@@ -166,6 +169,7 @@ function listArt(l) {
   )
 }
 function artistLink(name) {
+  if (!name) return '未指定藝人'
   const i = artists.findIndex((a) => a.name === name)
   return i < 0
     ? esc(name)
@@ -558,12 +562,11 @@ function render() {
       shown.length +
       ' 首歌曲</p><div class="actions">' +
       (shown.length ? playControls() : '') +
-      selectButton() +
       btn('artistMore', 'more', '藝人選項', 'round dots') +
       '</div></div></section>' +
       (a.records.length ? heading('專輯') + albumGrid(a.records) : '') +
       '<br><br>' +
-      heading('歌曲', filter) +
+      heading('歌曲', selectButton() + filter) +
       (artistSingles && !shown.length ? '<p class="empty">這位藝人尚無單曲</p>' : rows(shown))
   } else {
     const album = route === 'album',

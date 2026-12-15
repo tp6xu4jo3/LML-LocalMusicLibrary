@@ -1,11 +1,11 @@
 'use strict'
-chrome.webview.addEventListener('message', onHostMessage)
+host.addEventListener('message', onHostMessage)
 let phoneRunning = false
-function syncPhone(automatic = false) {
-  if (busy || phoneRunning || (automatic && modal.open)) return
+function syncPhone(mode, params = {}) {
+  if (busy || phoneRunning) return
   phoneRunning = true
-  dialog('手機同步', '<p id="syncText">正在連接手機…</p><progress id="syncProgress"></progress>')
-  send('sync', { auto: localStorage.syncAuto === '1' ? '1' : '0', ...(automatic ? { automatic: '1' } : {}) })
+  dialog('手機同步', '<p id="syncText">正在讀取裝置…</p><progress id="syncProgress"></progress>')
+  send('sync', { mode, ...params })
 }
 // Close dialogs only through their explicit controls, including during sync.
 modal.addEventListener('cancel', (e) => e.preventDefault())
@@ -14,11 +14,9 @@ function onHostMessage({ data: d }) {
     hideMiniControls()
     return
   }
-  if (d.autoPhone) {
-    if (localStorage.syncAuto === '1' && !phoneRunning) {
-      if (busy || modal.open) send('deferPhone')
-      else syncPhone(true)
-    }
+  if (d.exchange) {
+    phoneRunning = false
+    openExchange(d.exchange)
     return
   }
   if (d.syncText) {
@@ -49,6 +47,11 @@ function onHostMessage({ data: d }) {
     return
   }
   if (d.notice) return toast(d.notice)
+  if (d.renamedArtist) {
+    if (route === 'artist' && selected === d.renamedArtist) selected = d.newName
+    if (returnArtist === d.renamedArtist) returnArtist = d.newName
+    return
+  }
   if (d.coverSaved) return toast('封面已更新')
   if (d.done) {
     const result = d.results?.[0]
@@ -79,10 +82,12 @@ function onHostMessage({ data: d }) {
     return
   }
   if (d.library) {
-    if (modal.open && modal.querySelector('[data-a=erase],[data-a=confirmAlbum]')) modal.close()
+    if (modal.open && modal.querySelector('[data-a=erase],[data-a=confirmAlbum],#confirmArtist'))
+      modal.close()
     return library(d)
   }
   if (d.error) {
+    phoneRunning = false
     modal.close()
     return toast(d.error)
   }

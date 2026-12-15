@@ -54,8 +54,9 @@ partial class Player
             string info;
             int code = Connect(out handle, out info, probe);
             if (code != 0)
-                throw new IOException("請只連接一台 Samsung 手機，解鎖後選擇 USB「傳輸檔案」並允許存取。 (" +
-                                      code.ToString("X8") + ")");
+                throw new IOException(
+                    "請只連接一台 支援 MTP 的 Android 手機，解鎖後選擇 USB「傳輸檔案」並允許存取。 (" +
+                    code.ToString("X8") + ")");
             try
             {
                 var lines = info.Split('\n');
@@ -98,82 +99,7 @@ partial class Player
             files.Remove(key);
         }
     }
-    bool syncing, probing, connected;
-    string PairFile
-    {
-        get {
-            return Path.Combine(data, "paired.txt");
-        }
-    }
-    void WatchPhone()
-    {
-
-        var timer = new System.Windows.Forms.Timer { Interval = 4000 };
-        FormClosed += (s, e) => timer.Dispose();
-        timer.Tick += async (s, e) =>
-        {
-            if (syncing || busy || probing || !File.Exists(PairFile))
-                return;
-            probing = true;
-            try
-            {
-                bool found = await Task.Run(
-                    () =>
-                    { using (var d = new Usb(true)) return d.identity == File.ReadAllText(PairFile); });
-                if (found && !connected && !syncing && !busy)
-                    Post(new { autoPhone = true });
-                connected = found;
-            }
-            catch
-            {
-                connected = false;
-            }
-            finally
-            {
-                probing = false;
-            }
-        };
-        timer.Start();
-    }
-    async Task StartSync(bool auto, bool automatic)
-    {
-        syncing = true;
-        string result;
-        await gate.WaitAsync();
-        try
-        {
-            result = await Task.Run(
-                () =>
-                {
-                    lock (dbLock) using (var dev = new Usb())
-                    {
-                        if (automatic &&
-                            (!File.Exists(PairFile) || dev.identity != File.ReadAllText(PairFile)))
-                            throw new IOException("手機未配對");
-                        var msg = SyncLibrary(
-                            dev,
-                            (s, n) => BeginInvoke((Action)(() => Post(new { syncText = s, percent = n }))));
-                        if (auto)
-                            File.WriteAllText(PairFile, dev.identity);
-                        else if (File.Exists(PairFile))
-                            File.Delete(PairFile);
-                        return msg;
-                    }
-                });
-            connected = true;
-        }
-        catch (Exception ex)
-        {
-            result = "未完成同步。" + ex.Message;
-        }
-        finally
-        {
-            gate.Release();
-            syncing = false;
-        }
-        Post(new { syncEnd = result });
-        await RefreshLibrary();
-    }
+    bool syncing;
     public class Snapshot
     {
         public Library library;
@@ -203,210 +129,269 @@ partial class Player
         }
         return null;
     }
-    static IEnumerable<string> Covers(Library lib)
+
+    public class Selection
     {
-        return lib.artistCovers.Values.Concat(lib.albums.Select(a => a.cover))
-            .Concat(lib.playlists.Select(l => l.cover))
-            .Concat(lib.tracks.Select(t => t.cover))
-            .Where(x => !String.IsNullOrEmpty(x))
-            .Distinct();
+        public string[] tracks = {}, albums = {}, playlists = {};
     }
-    static void ApplyShared(Library dest, Library from)
+    static string Fingerprint(Library db)
     {
-        dest.playlists = from.playlists;
-        dest.albums = from.albums;
-        dest.artistCovers = from.artistCovers;
-        dest.modified = from.modified;
-        var ids = new HashSet<string>(dest.tracks.Select(t => t.id));
-        foreach (var a in dest.albums)
-            a.entries.RemoveAll(e => !ids.Contains(e.trackId));
-        dest.albums.RemoveAll(a => a.entries.Count == 0);
-        foreach (var l in dest.playlists)
+        return Digest(Encoding.UTF8.GetBytes(Json.Serialize(db)));
+    }
+    static Snapshot Mobile(Device d)
+    {
+        var pc = Latest(d, "pc");
+        var edit = Latest(d, "edit");
+        if (edit != null && (pc == null || edit.library.modified > pc.library.modified))
+            return edit;
+        if (pc == null && (Versions(d, "pc").Length + Versions(d, "edit").Length > 0))
+            throw new IOException("手機索引不完整，請重新連接");
+        return pc ?? new Snapshot { library = new Library() };
+    }
+    static byte[] Verified(Device d, string path)
+    {
+        if (!Regex.IsMatch(
+                path,
+                @"^(Audio/[a-f0-9]{64}\.(mp3|m4a|aac|flac|wav|webm|ogg|opus|alac|vorbis)|Covers/[a-f0-9]{64}\.jpg)$"))
+            throw new IOException("手機檔案路徑無效");
+        var bytes = d.Read(path);
+        if (Path.GetFileNameWithoutExtension(path) != Digest(bytes))
+            throw new IOException("檔案驗證失敗，請重試");
+        return bytes;
+    }
+    static string TransferCover(Device d, string name, bool toPhone)
+    {
+        if (String.IsNullOrEmpty(name))
+            return null;
+        if (Path.GetFileName(name) != name || !Regex.IsMatch(name, @"^[\w.-]+\.jpg$"))
+            throw new IOException("封面名稱無效");
+        string path = Path.Combine(Store("Covers"), name);
+        if (toPhone)
         {
-            l.trackIds.RemoveAll(id => !ids.Contains(id));
-            if (!dest.albums.Any(a => a.id == l.coverAlbum))
-                l.coverAlbum = null;
+            if (!File.Exists(path))
+                return null;
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("不支援連結");
+            byte[] bytes = File.ReadAllBytes(path);
+            name = Digest(bytes) + ".jpg";
+            if (!d.files.ContainsKey("Covers/" + name))
+                d.Send("Covers/" + name, bytes);
         }
-        var grouped = new HashSet<string>(dest.albums.SelectMany(a => a.entries.Select(e => e.trackId)));
-        foreach (var id in ids)
-            if (!grouped.Contains(id) && !dest.singles.Contains(id))
-                dest.singles.Add(id);
+        else if (!File.Exists(path))
+        {
+            var bytes = Verified(d, "Covers/" + name);
+            if (bytes.Length > 16000000)
+                throw new IOException("封面過大");
+            File.WriteAllBytes(path, bytes);
+        }
+        return name;
+    }
+    static void Merge(Device d, Snapshot source, Snapshot target, Selection selection, bool toPhone,
+                      Action<string> report)
+    {
+        var src = Json.Deserialize<Library>(Json.Serialize(source.library));
+        var dest = target.library;
+        var ids = new HashSet<string>(selection.tracks);
+        var albums = src.albums.Where(a => selection.albums.Contains(a.id)).ToArray();
+        var lists = src.playlists.Where(l => selection.playlists.Contains(l.id)).ToArray();
+        ids.UnionWith(albums.SelectMany(a => a.entries.Select(e => e.trackId)));
+        ids.UnionWith(lists.SelectMany(l => l.trackIds));
+        var map = new Dictionary<string, string>();
+        Func<string, string> cover = n => TransferCover(d, n, toPhone);
+        foreach (var t in src.tracks.Where(t => ids.Contains(t.id)))
+        {
+            report(t.title);
+            string original = t.id;
+            if (!Regex.IsMatch(original, @"^[a-zA-Z0-9_-]{1,100}$"))
+                throw new IOException("歌曲識別碼錯誤");
+            var existing = dest.tracks.FirstOrDefault(
+                x => x.id == original || (!String.IsNullOrEmpty(t.hash) && x.hash == t.hash));
+            map[original] = existing == null ? original : existing.id;
+            if (existing != null && existing.id == original && existing.hash != t.hash &&
+                existing.hash != null && t.hash != null)
+                throw new IOException("相同識別碼對應不同音檔，請重新匯入。");
+            if (existing != null && !selection.tracks.Contains(original))
+                continue;
+            if (existing == null)
+            {
+                if (toPhone)
+                {
+                    var file = Audio(t.file);
+                    if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0 ||
+                        new FileInfo(file).Length > 536870912)
+                        throw new IOException("音檔不支援或超過 512 MiB");
+                    var bytes = File.ReadAllBytes(file);
+                    var key = "Audio/" + Digest(bytes) + Path.GetExtension(file).ToLowerInvariant();
+                    if (!d.files.ContainsKey(key) || d.files[key] != bytes.Length ||
+                        !d.Read(key).SequenceEqual(bytes))
+                        d.Send(key, bytes);
+                    target.files[t.id] = key;
+                }
+                else
+                {
+                    string key = source.files[t.id];
+                    if (!key.StartsWith("Audio/"))
+                        throw new IOException("音檔路徑錯誤");
+                    var bytes = Verified(d, key);
+                    t.file = Path.GetFileName(key);
+                    var path = Audio(t.file);
+                    if (File.Exists(path) && ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
+                                              Digest(File.ReadAllBytes(path)) != Digest(bytes)))
+                        throw new IOException("檔案名稱衝突");
+                    if (!File.Exists(path))
+                        File.WriteAllBytes(path, bytes);
+                }
+                dest.tracks.Add(t);
+                if (src.singles.Contains(original) ||
+                    !albums.Any(a => a.entries.Any(e => e.trackId == original)))
+                    dest.singles.Add(original);
+                existing = t;
+            }
+            existing.title = t.title;
+            existing.artist = t.artist;
+            existing.lyrics = t.lyrics;
+            existing.cover = cover(t.cover);
+            if (!String.IsNullOrEmpty(t.artist) && src.artistCovers.ContainsKey(t.artist))
+                dest.artistCovers[t.artist] = cover(src.artistCovers[t.artist]);
+        }
+        foreach (var a in albums)
+        {
+            foreach (var entry in a.entries)
+                entry.trackId = map[entry.trackId];
+            a.cover = cover(a.cover);
+            dest.albums.RemoveAll(x => x.id == a.id);
+            dest.albums.Add(a);
+        }
+        foreach (var list in lists)
+        {
+            list.trackIds = list.trackIds.Select(id => map[id]).Distinct().ToList();
+            list.cover = cover(list.cover);
+            dest.playlists.RemoveAll(x => x.id == list.id);
+            dest.playlists.Add(list);
+        }
         Validate(dest);
     }
-    static string BackupDir()
+    static int CountTracks(Library lib, Selection s)
     {
-        return CheckedDir(Directory.CreateDirectory(Path.Combine(data, "sync-backups")).FullName);
+        return s.tracks
+            .Concat(lib.albums.Where(a => s.albums.Contains(a.id))
+                        .SelectMany(a => a.entries.Select(e => e.trackId)))
+            .Concat(lib.playlists.Where(l => s.playlists.Contains(l.id)).SelectMany(l => l.trackIds))
+            .Distinct()
+            .Count();
     }
-    bool RestoreShared()
+    static void MatchFiles(Library pc, Snapshot mobile)
     {
-        using (var picker = new System.Windows.Forms.OpenFileDialog())
-        {
-            picker.InitialDirectory = BackupDir();
-            picker.RestoreDirectory = true;
-            picker.Title = "選擇備份，pc 為電腦、phone 為手機，檔名時間為 UTC";
-            picker.Filter = "LML 備份|*.json";
-            if (picker.ShowDialog(this) != System.Windows.Forms.DialogResult.OK)
-                return false;
-            if (!String.Equals(Path.GetDirectoryName(picker.FileName), BackupDir(),
-                               StringComparison.OrdinalIgnoreCase))
-                throw new IOException("請選擇同步備份資料夾中的檔案");
-            var old = Json.Deserialize<Library>(File.ReadAllText(picker.FileName));
-            Validate(old);
-            if (System.Windows.Forms.MessageBox.Show(
-                    this,
-                    "還原 " + old.playlists.Count + " 份播放清單、" + old.albums.Count +
-                        " 張專輯和藝人封面？現有歌曲會保留。",
-                    "還原管理資料",
-                    System.Windows.Forms.MessageBoxButtons.OKCancel) != System.Windows.Forms.DialogResult.OK)
-                return false;
-            lock (dbLock)
-            {
-                var current = ReadDb();
-                long stamp = current.modified;
-                ApplyShared(current, old);
-                current.modified = Math.Max(stamp, current.modified);
-                foreach (var name in Covers(current))
-                    if (!Regex.IsMatch(name, "^[a-f0-9]{64}[.]jpg$") ||
-                        !File.Exists(Path.Combine(Store("Covers"), name)))
-                        throw new IOException("備份缺少封面，請先連接手機同步");
-                File.Copy(
-                    IndexPath,
-                    Path.Combine(BackupDir(), DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff") + "-pc.json"));
-                WriteDb(current, true);
-            }
-            return true;
-        }
-    }
-    string SyncLibrary(Device d, Action<string, int> progress)
-    {
-        progress("比對音樂庫…", 1);
-        var db = ReadDb();
-        var previous = Latest(d, "pc");
-        var edit = Latest(d, "edit");
-        long baseline = previous == null ? 0 : previous.library.modified;
-        if (edit == null && Versions(d, "edit").Length > 0)
-            throw new IOException("手機編輯資料損毀，請檢查備份");
-        if (previous == null && Versions(d, "pc").Length > 0 && edit != null)
-            throw new IOException("手機資料庫不完整，請檢查備份");
-        var mobile = edit != null && edit.library.modified > baseline ? edit : previous;
-        bool fromPhone = mobile != null && mobile.library.modified > db.modified;
-        bool conflict = edit != null && edit.library.modified > baseline && db.modified > baseline;
-        var backup = Path.Combine(BackupDir(), DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff"));
-        File.Copy(IndexPath, backup + "-pc.json");
-        if (mobile != null)
-            File.WriteAllText(backup + "-phone.json", Json.Serialize(mobile.library));
-        if (mobile != null)
-        {
-            foreach (string name in Covers(mobile.library))
-            {
-                if (!Regex.IsMatch(name, "^[a-f0-9]{64}[.]jpg$"))
-                    throw new IOException("手機封面名稱錯誤");
-                string key = "Covers/" + name;
-                if (!File.Exists(Path.Combine(Store("Covers"), name)) && d.files.ContainsKey(key) &&
-                    d.files[key] <= 16000000)
-                {
-                    var bytes = d.Read(key);
-                    if (Digest(bytes) + ".jpg" != name)
-                        throw new IOException("手機封面驗證失敗");
-                    StoreCover(bytes);
-                }
-            }
-        }
-        if (fromPhone)
-            ApplyShared(db, mobile.library);
-        var snapshot = new Snapshot { library = Json.Deserialize<Library>(Json.Serialize(db)) };
-        var pending = new Dictionary<string, string>();
-        foreach (var t in db.tracks)
+        // Phone imports use a whole-file digest. Desktop imports can use a stream digest.
+        var unmatched = mobile.library.tracks
+                            .Where(t => t.hash != null && mobile.files.ContainsKey(t.id) &&
+                                        Path.GetFileNameWithoutExtension(mobile.files[t.id]) == t.hash)
+                            .ToList();
+        var map = unmatched.GroupBy(t => t.hash).ToDictionary(g => g.Key, g => g.First());
+        if (map.Count == 0)
+            return;
+        foreach (var t in pc.tracks)
         {
             var path = Audio(t.file);
-            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("不支援連結音檔");
-            var key = "Audio/" + Digest(File.ReadAllBytes(path)) + Path.GetExtension(path).ToLowerInvariant();
-            snapshot.files[t.id] = key;
-            if (!d.files.ContainsKey(key) || d.files[key] != new FileInfo(path).Length)
-                pending[key] = path;
+            if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                continue;
+            if (unmatched.Any(x => x.id == t.id || x.hash == t.hash))
+                continue;
+            string hash;
+            using (var stream = File.OpenRead(path)) using (var h = SHA256.Create()) hash =
+                BitConverter.ToString(h.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+            Track same;
+            if (map.TryGetValue(hash, out same))
+                same.hash = t.hash;
         }
-        foreach (var name in Covers(db))
-        {
-            if (!Regex.IsMatch(name, "^[a-f0-9]{64}[.]jpg$"))
-                throw new IOException("封面檔名錯誤");
-            var path = Path.Combine(Store("Covers"), name);
-            var key = "Covers/" + name;
-            if (!File.Exists(path))
-            {
-                throw new IOException("缺少封面 " + name);
-            }
-            // Legacy covers can retain their old file name after a manual replacement.
-            string actual = Digest(File.ReadAllBytes(path)) + ".jpg";
-            if (actual != name)
-            {
-                key = "Covers/" + actual;
-                var copy = snapshot.library;
-                foreach (var a in copy.albums)
-                    if (a.cover == name)
-                        a.cover = actual;
-                foreach (var l in copy.playlists)
-                    if (l.cover == name)
-                        l.cover = actual;
-                foreach (var t in copy.tracks)
-                    if (t.cover == name)
-                        t.cover = actual;
-                foreach (var artist in copy.artistCovers.Keys.ToArray())
-                    if (copy.artistCovers[artist] == name)
-                        copy.artistCovers[artist] = actual;
-            }
-            if (!d.files.ContainsKey(key) || d.files[key] != new FileInfo(path).Length)
-                pending[key] = path;
-        }
-        bool update = false;
-        if (File.Exists("Android/version.json"))
+    }
+    static string Token(Device d, Library db, Snapshot phone)
+    {
+        return Fingerprint(db) + Fingerprint(phone.library) +
+               String.Join(",", Versions(d, "pc").Concat(Versions(d, "edit")));
+    }
+    void Exchange(Usb d, Dictionary<string, string> m)
+    {
+        if (m["mode"] == "update")
         {
             int code =
                 Json.Deserialize<Dictionary<string, int>>(File.ReadAllText("Android/version.json"))["code"];
-            string apk = "Updates/LML-" + code + ".apk";
-            if (!d.files.Keys.Any(k => Regex.IsMatch(k, @"^State/installed-\d{1,9}\.txt$") &&
-                                       int.Parse(Regex.Match(k, @"\d+").Value) >= code))
+            var key = "Updates/LML-" + code + ".apk";
+            d.Send(key, File.ReadAllBytes("Android/LML.apk"));
+            Post(new { syncEnd = "安裝檔已送達。請在手機開啟 Music/LML/" + key + " 完成安裝。" });
+            return;
+        }
+        var db = ReadDb();
+        var mobile = Mobile(d);
+        MatchFiles(db, mobile);
+        var token = d.identity + Token(d, db, mobile);
+        if (m["mode"] == "scan")
+        {
+            Post(new { exchange = new { token, pc = db, phone = mobile.library } });
+            return;
+        }
+        if (token != m["token"])
+            throw new IOException("裝置或曲庫已變更，請重新比對");
+        var pc = new Snapshot { library = db };
+        var incoming = Json.Deserialize<Selection>(m["incoming"]);
+        var outgoing = Json.Deserialize<Selection>(m["outgoing"]);
+        var before = Json.Deserialize<Snapshot>(Json.Serialize(mobile));
+        int total = CountTracks(pc.library, outgoing) + CountTracks(before.library, incoming), completed = 0;
+        Action<string> report = title =>
+        {
+            Post(new { syncText = (completed + 1) + "/" + total + "　" + title,
+                       percent = 100 * completed / Math.Max(1, total) });
+            completed++;
+        };
+        Merge(d, pc, mobile, outgoing, true, report);
+        Merge(d, before, pc, incoming, false, report);
+        if (Fingerprint(before.library) != Fingerprint(mobile.library))
+        {
+            mobile.library.modified = Math.Max(NowMs(), before.library.modified + 1);
+            // Reopen after copying to detect edits made on the phone while audio was in transit.
+            d.Dispose();
+            using (var verify = new Usb())
             {
-                update = true;
-                if (!d.files.ContainsKey(apk) ||
-                    Digest(d.Read(apk)) != Digest(File.ReadAllBytes("Android/LML.apk")))
-                    pending[apk] = "Android/LML.apk";
+                var current = Mobile(verify);
+                MatchFiles(ReadDb(), current);
+                if (verify.identity + Token(verify, ReadDb(), current) != token)
+                    throw new IOException("傳輸中曲庫已變更，請重新比對");
+                var payload = Encoding.UTF8.GetBytes(Json.Serialize(mobile));
+                if (payload.Length > 16000000)
+                    throw new IOException("手機索引過大");
+                var stamp = Versions(verify, "pc")
+                                .Select(k => long.Parse(k.Split('-')[1]) + 1)
+                                .Concat(new[] { NowMs() })
+                                .Max();
+                verify.Send("State/pc-" + stamp + "-" + Digest(payload) + ".json", payload);
+                foreach (var old in Versions(verify, "pc").Skip(2))
+                    verify.Remove(old);
             }
         }
-        if (d.space > 0 && pending.Values.Sum(p => new FileInfo(p).Length) + 2000000 > d.space)
-            throw new IOException("手機空間不足");
-        int i = 0;
-        foreach (var item in pending)
+        if (incoming.tracks.Length + incoming.albums.Length + incoming.playlists.Length > 0)
+            WriteDb(db, true);
+
+        Post(new { syncEnd = "同步完成。請將手機 LML 切回前景以載入歌曲。" });
+    }
+    async Task StartSync(Dictionary<string, string> m)
+    {
+        syncing = true;
+        await gate.WaitAsync();
+        try
         {
-            progress("正在傳輸並驗證 " + (++i) + " / " + pending.Count, 5 + 90 * i / pending.Count);
-            var bytes = File.ReadAllBytes(item.Value);
-            if (!item.Key.StartsWith("Updates/") && !item.Key.Contains(Digest(bytes)))
-                throw new IOException("來源檔案已變更");
-            d.Send(item.Key, bytes);
+            await Task.Run(() =>
+                           { using (var d = new Usb()) lock (dbLock) Exchange(d, m); });
         }
-        progress("寫入音樂庫…", 97);
-        var payload = Encoding.UTF8.GetBytes(Json.Serialize(snapshot));
-        var versions = Versions(d, "pc");
-        long serial =
-            versions.Length == 0 ? NowMs() : Math.Max(NowMs(), long.Parse(versions[0].Split('-')[1]) + 1);
-        if (previous == null || Json.Serialize(previous) != Json.Serialize(snapshot))
-            d.Send("State/pc-" + serial + "-" + Digest(payload) + ".json", payload);
-        if (fromPhone)
-            WriteDb(db);
-        foreach (var k in Versions(d, "pc").Skip(2))
-            d.Remove(k);
-        foreach (var k in Versions(d, "edit").Skip(2))
-            d.Remove(k);
-        if (previous != null)
-            foreach (var k in previous.files.Values.Distinct())
-                if (Regex.IsMatch(
-                        k, @"^Audio/[a-f0-9]{64}\.(opus|mp3|m4a|wav|flac|ogg|webm|aac|alac|vorbis)$") &&
-                    !snapshot.files.ContainsValue(k) && d.files.ContainsKey(k))
-                    d.Remove(k);
-        return "已同步 " + db.tracks.Count + " 首歌曲，傳輸 " +
-               pending.Keys.Count(k => k.StartsWith("Audio/")) + " 首。\n" +
-               (conflict ? "雙方都曾修改，已備份兩份資料。\n" : "") +
-               (fromPhone ? "已採用手機的管理資料。" : "已採用電腦的管理資料。") +
-               (update ? "\n手機請開啟 Music/LML/Updates 中的新版 APK 安裝。" : "");
+        catch (Exception ex)
+        {
+            Post(new { syncEnd = ex.Message });
+        }
+        finally
+        {
+            gate.Release();
+            syncing = false;
+        }
+        if (m["mode"] == "transfer")
+            await RefreshLibrary();
     }
 }

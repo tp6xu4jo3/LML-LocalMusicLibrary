@@ -73,7 +73,7 @@ function paint(ms) {
     w = c.clientWidth,
     h = c.clientHeight,
     g = c.getContext('2d'),
-    d = Math.min(devicePixelRatio, 1.6)
+    d = Math.min(devicePixelRatio, 3, Math.sqrt(4200000 / (w * h)))
   if (!w || !h) return
   if (c.width !== Math.floor(w * d) || c.height !== Math.floor(h * d)) {
     c.width = w * d

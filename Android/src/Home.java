@@ -20,6 +20,49 @@ public class Home extends Activity {
   final Handler handler = new Handler(Looper.getMainLooper());
   SharedPreferences prefs;
   WebView web;
+  ValueCallback<Uri[]> picker;
+  JSONObject pendingImport;
+
+  void focus(boolean on) {
+    WindowInsetsController ctl = getWindow().getInsetsController();
+    if (ctl == null) return;
+    ctl.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+    if (on) ctl.hide(WindowInsets.Type.systemBars());
+    else ctl.show(WindowInsets.Type.systemBars());
+  }
+
+  void download(JSONObject request, List<Uri> files) {
+    if (saving) return;
+    if (Playback.instance != null) Playback.instance.remember();
+    Library target = library;
+    saving = true;
+    generation++;
+    io.execute(() -> {
+      String result = "已加入音樂庫";
+      try {
+        new Imports(this, target).run(request, files);
+        target.save();
+      } catch (Exception failure) {
+        result = "匯入未完成。" + failure.getMessage();
+      }
+      String note = result;
+      runOnUiThread(() -> {
+        saving = false;
+        displayed = false;
+        if (!isDestroyed()) {
+          message(note);
+          reload();
+        }
+      });
+    });
+  }
+
+  void demo() {
+    try {
+      download(new JSONObject().put("demo", true), null);
+    } catch (Exception ignored) {}
+  }
+
   boolean loaded, active, saving, wants, displayed, screenOn;
   int generation, ticks;
   volatile Spectrum spectrum;
@@ -58,6 +101,16 @@ public class Home extends Activity {
     s.setAllowFileAccess(false);
     s.setAllowContentAccess(false);
     s.setBlockNetworkLoads(true);
+    web.setWebChromeClient(
+      new WebChromeClient() {
+        public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> callback, FileChooserParams params) {
+          if (picker != null) picker.onReceiveValue(null);
+          picker = callback;
+          startActivityForResult(params.createIntent(), 2);
+          return true;
+        }
+      }
+    );
     web.addJavascriptInterface(new Bridge(), "LML");
     web.setWebViewClient(
       new WebViewClient() {
@@ -71,11 +124,15 @@ public class Home extends Activity {
           try {
             if (
               u.toString().startsWith(BASE) &&
-              path.matches("/(index[.]html|desktop[.]css|mobile[.]css|shared[.]js|motion[.]js|mobile[.]js)")
+              path.matches(
+                "/(mark[.]png|index[.]html|desktop[.]css|mobile[.]css|shared[.]js|lyrics[.]js|motion[.]js|mobile[.]js)"
+              )
             ) return new WebResourceResponse(
-              path.endsWith("js")
-                ? "application/javascript"
-                : path.endsWith("css") ? "text/css" : "text/html",
+              path.endsWith("png")
+                ? "image/png"
+                : path.endsWith("js")
+                  ? "application/javascript"
+                  : path.endsWith("css") ? "text/css" : "text/html",
               "UTF-8",
               getAssets().open(path.substring(1))
             );
@@ -223,7 +280,7 @@ public class Home extends Activity {
     if (saving || !loaded) return;
     String path = prefs.getString("tree", null);
     if (path == null) {
-      intro("請先在電腦同步，再選擇手機的 Music / LML 資料夾。");
+      intro("請在內部儲存空間的 Music 下建立或選取 LML 資料夾。");
       return;
     }
     int token = ++generation;
@@ -249,6 +306,15 @@ public class Home extends Activity {
               } else stopService(new Intent(this, Playback.class));
             }
             render();
+            if (
+              next.tracks.isEmpty() &&
+              next.base == null &&
+              next.edit == null &&
+              !prefs.getBoolean("demo", false)
+            ) {
+              prefs.edit().putBoolean("demo", true).apply();
+              demo();
+            }
           }
         });
       } catch (Exception e) {
@@ -296,17 +362,48 @@ public class Home extends Activity {
           message(failure);
           displayed = false;
           reload();
-        } else render();
+        } else {
+          Playback player = Playback.instance;
+          if (player != null && player.id() != null) {
+            if (!lib.tracks.containsKey(player.id())) stopService(new Intent(this, Playback.class));
+            else {
+              String id = player.id();
+              player.order.retain(lib.tracks.keySet());
+              player.index = player.queue.indexOf(id);
+              player.lib = lib;
+            }
+          }
+          render();
+        }
       });
     });
   }
 
   public void onActivityResult(int req, int result, Intent data) {
     super.onActivityResult(req, result, data);
+    if (req == 2) {
+      if (picker != null) picker.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+      picker = null;
+      return;
+    }
     if (result != RESULT_OK || data == null) return;
     Uri u = data.getData();
+    if (req == 3 && pendingImport != null) {
+      List<Uri> files = new ArrayList<>();
+      if (data.getClipData() != null) {
+        ClipData clip = data.getClipData();
+        for (int i = 0; i < clip.getItemCount(); i++) files.add(clip.getItemAt(i).getUri());
+      } else if (u != null) files.add(u);
+      download(pendingImport, files);
+      pendingImport = null;
+      return;
+    }
     if (req == 1) {
       try {
+        if (!android.provider.DocumentsContract.getTreeDocumentId(u).endsWith(":Music/LML")) {
+          message("請選擇 Music/LML");
+          return;
+        }
         getContentResolver().takePersistableUriPermission(u, data.getFlags() & 3);
         prefs.edit().putString("tree", u.toString()).apply();
         displayed = false;
@@ -318,7 +415,9 @@ public class Home extends Activity {
 
   void preset(JSONObject data) throws Exception {
     String type = data.getString("type"), id = data.getString("id");
-    if (!type.equals("artist") && !type.equals("albums")) throw new IOException("封面類別錯誤");
+    if (
+      !type.equals("artist") && !type.equals("albums") && !type.equals("playlists") && !type.equals("tracks")
+    ) throw new IOException("封面類別錯誤");
     byte[] bytes = android.util.Base64.decode(data.getString("jpeg"), android.util.Base64.DEFAULT);
     String name = Library.hash(bytes) + ".jpg";
     if (!library.docs.containsKey("Covers/" + name)) library.write("Covers/" + name, bytes, "image/jpeg");
@@ -356,7 +455,12 @@ public class Home extends Activity {
     public void send(String action, String data) {
       runOnUiThread(() -> {
         try {
-          if (!isDestroyed() && !saving) command(action, new JSONObject(data));
+          if (!isDestroyed()) {
+            if (saving && !action.equals("focus") && !action.equals("rotation")) message(
+              "正在處理曲庫，請稍候"
+            );
+            else command(action, new JSONObject(data));
+          }
         } catch (Exception e) {
           message("操作未完成。" + e.getMessage());
         }
@@ -365,6 +469,14 @@ public class Home extends Activity {
   }
 
   void command(String key, JSONObject data) throws Exception {
+    if (key.equals("rotation")) {
+      setRequestedOrientation(data.optBoolean("open") ? 10 : 1);
+      return;
+    }
+    if (key.equals("focus")) {
+      focus(data.optBoolean("on"));
+      return;
+    }
     if (key.equals("choose")) {
       startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(67), 1);
       return;
@@ -377,6 +489,28 @@ public class Home extends Activity {
     if (library == null) return;
     Playback p = Playback.instance;
     switch (key) {
+      case "demo":
+        demo();
+        break;
+      case "download":
+        download(data, null);
+        break;
+      case "external":
+        Uri u = Uri.parse(data.getString("url"));
+        if ("https".equals(u.getScheme())) startActivity(new Intent(Intent.ACTION_VIEW, u));
+        break;
+      case "import":
+        pendingImport = data;
+        startActivityForResult(
+          new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .setType("audio/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true),
+          3
+        );
+        break;
+      case "lyrics":
+        change(() -> library.tracks.get(data.getString("id")).put("lyrics", data.getString("value")));
+        break;
       case "play":
         ArrayList<String> ids = new ArrayList<>();
         JSONArray list = data.getJSONArray("ids");
@@ -398,7 +532,8 @@ public class Home extends Activity {
             .putStringArrayListExtra("queue", ids)
             .putStringArrayListExtra("order", order)
             .putExtra("index", index)
-            .putExtra("offset", offset)
+            .putExtra("offset", data.optInt("offset", offset))
+            .putExtra("paused", data.optBoolean("paused"))
             .putExtra("shuffle", data.optBoolean("shuffle"))
             .putExtra("repeat", data.optInt("repeat"))
         );
@@ -414,10 +549,9 @@ public class Home extends Activity {
         break;
       case "save":
         change(() -> {
-          for (String name : new String[] { "playlists", "albums" }) if (data.has(name)) library.db.put(
-            name,
-            data.getJSONArray(name)
-          );
+          for (String name : new String[] { "playlists", "albums", "tracks", "singles", "artistCovers" }) if (
+            data.has(name)
+          ) library.db.put(name, data.get(name));
         });
         break;
       default:

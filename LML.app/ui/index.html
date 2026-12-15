@@ -3,10 +3,10 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'">
 <title>LML</title><link rel="stylesheet" href="style.css">
 <body>
-<header><div class="brandArea"><div class="brand" aria-label="LML"><svg class="symbol" viewBox="0 0 360 160" fill="currentColor" aria-hidden="true"><polygon points="0,112 112,0 160,48 96,112 144,160 48,160"/><polygon points="132,112 244,0 292,48 228,112 276,160 180,160"/><polygon points="264,112 312,64 360,112 312,160"/></svg><svg class="wordmark" viewBox="0 0 78 20" role="img" aria-label="LML"><path fill="currentColor" d="M0 0H8V14.5H21V20H0ZM23 0H34L39 11.2L44 0H55V20H47.5V8.2L42 20H36L30.5 8.2V20H23ZM58 0H66V14.5H78V20H58Z"/></svg></div><button class="aboutButton" data-a="about" aria-haspopup="dialog">關於</button></div>
+<header><div class="brandArea"><div class="brand" aria-label="LML"><img class="symbol" src="mark.png" alt=""><svg class="wordmark" viewBox="0 0 78 20" role="img" aria-label="LML"><path fill="currentColor" d="M0 0H8V14.5H21V20H0ZM23 0H34L39 11.2L44 0H55V20H47.5V8.2L42 20H36L30.5 8.2V20H23ZM58 0H66V14.5H78V20H58Z"/></svg></div><button class="aboutButton" data-a="about" aria-haspopup="dialog">關於</button></div>
 <label class="search"><i data-i="search"></i><input id="query" placeholder="搜尋歌曲、專輯或藝人" autocomplete="off"><kbd>Ctrl K</kbd></label>
 <button data-a="download" class="get"><i data-i="download"></i>下載</button>
-<button data-a="phone" class="phone" title="同步至手機"><i data-i="phone"></i><span>同步</span></button>
+<button data-a="phone" class="phone" title="手機同步"><i data-i="phone"></i><span>同步</span></button>
 <button data-a="min" title="最小化"><i data-i="min"></i></button><button data-a="max" title="最大化"><i data-i="max"></i></button><button data-a="close" title="關閉"><i data-i="x"></i></button></header>
 <section id="mini" hidden>
  <canvas class="wave"></canvas>
@@ -26,7 +26,7 @@
 <main><div id="page">正在讀取本機音樂…</div></main>
 <div class="selectionTools" hidden></div>
 <div id="stage" hidden></div>
-<footer><button id="now" data-a="stage" title="沉浸播放"></button>
+<footer><button id="now" data-a="stage" title="歌曲模式"></button>
 <section class="transport"><div class="controls">
 <button data-a="shuffle" title="隨機播放"><i data-i="shuffle"></i></button>
 <button data-a="prev" title="上一首"><i data-i="prev"></i></button>
@@ -34,11 +34,11 @@
 <button data-a="next" title="下一首"><i data-i="next"></i></button>
 <button data-a="repeat" title="循環播放"><i data-i="repeat"></i></button></div>
 <div class="bar"><time id="elapsed">0:00</time><input id="seek" type="range" min="0" max="1" step=".001" value="0" aria-label="進度"><time id="total">0:00</time></div></section>
-<div class="extras"><button data-a="queue" title="播放佇列"><i data-i="queue"></i></button><button data-a="mute" title="靜音"><i data-i="sound"></i></button><input id="volume" type="range" min="0" max="1" step=".01" aria-label="音量"><button data-a="stage" title="沉浸播放"><i data-i="expand"></i></button><button data-a="mini" title="沉浸小窗" aria-label="沉浸小窗"><i data-i="mini"></i></button></div></footer>
+<div class="extras"><button data-a="lyrics" title="歌詞"><i data-i="lyrics"></i></button><button data-a="queue" title="播放佇列"><i data-i="queue"></i></button><button data-a="mute" title="靜音"><i data-i="sound"></i></button><input id="volume" type="range" min="0" max="1" step=".01" aria-label="音量"><button data-a="stage" title="歌曲模式"><i data-i="expand"></i></button><button data-a="mini" title="沉浸小窗" aria-label="沉浸小窗"><i data-i="mini"></i></button></div></footer>
 <dialog></dialog><div id="toast" hidden></div><audio></audio><script src="history.js"></script><script src="shared.js"></script>
 <script src="library.js"></script>
 <script src="player.js"></script>
 <script src="dialogs.js"></script>
-<script src="host.js"></script>
+<script src="exchange.js"></script><script src="host.js"></script>
 <script src="actions.js"></script>
-<script src="app.js"></script></body></html>
+<script src="lyrics.js"></script><script src="app.js"></script></body></html>
