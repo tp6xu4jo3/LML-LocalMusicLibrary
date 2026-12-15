@@ -82,7 +82,43 @@ const Lyrics = (() => {
       '</nav><article>' +
       (lines.map((l) => '<p>' + esc(l.text) + '</p>').join('') || '<p>尚無歌詞</p>') +
       '</article>'
+    const follow = document.createElement('button')
+    follow.className = 'followTime'
+    follow.textContent = '回到時間'
+    follow.hidden = true
+    panel.append(follow)
+    const article = panel.querySelector('article')
+    const detach = () => {
+      if (lines.length && lines[0].ms != null) follow.hidden = false
+    }
+    article.addEventListener('wheel', detach, { passive: true })
+    article.addEventListener('touchmove', detach, { passive: true })
+    article.onpointermove = (e) => {
+      if (e.buttons) detach()
+    }
+    article.tabIndex = 0
+    article.onkeydown = (e) => {
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'End', 'Home'].includes(e.key)) detach()
+    }
+    follow.onclick = () => {
+      follow.hidden = true
+      last = -2
+      tick()
+    }
     stage.append(panel)
+    if (mobile) {
+      const sizeLyrics = () =>
+        stage.style.setProperty(
+          '--timeline-height',
+          Math.max(0, stage.clientHeight - stage.querySelector('.timeline').offsetTop) + 'px',
+        )
+      sizeLyrics()
+      const observer = new ResizeObserver(() => {
+        if (panel.isConnected) sizeLyrics()
+        else observer.disconnect()
+      })
+      observer.observe(panel)
+    }
     const [expand, pencil, x] = panel.querySelectorAll('button')
     expand.onclick = () => {
       full = !full
@@ -115,6 +151,7 @@ const Lyrics = (() => {
     const el = article.children[n]
     if (el) {
       el.classList.add('live')
+      if (!stage.querySelector('.followTime').hidden) return
       article.scrollTo({
         top: el.offsetTop - (article.clientHeight - el.offsetHeight) / 2,
         behavior: 'smooth',
@@ -125,9 +162,13 @@ const Lyrics = (() => {
     const root = document.createElement('section')
     root.className = 'lineEditor'
     root.innerHTML =
-      '<nav><b>編輯歌詞</b><input hidden type="file" accept=".txt,text/plain"><button>匯入 TXT</button><button>清除時間</button><button class="pill">儲存</button>' +
+      '<nav><b>編輯歌詞</b><input hidden type="file" accept=".txt,text/plain"><button>清除時間</button>' +
+      button('download', '匯入 TXT') +
+      '<button class="pill">儲存</button>' +
       button('x', '取消') +
-      '</nav><article></article><aside><output></output><input aria-label="歌詞時間" type="range" min="0" step="10" max="' +
+      '</nav><article></article><aside>' +
+      button('play', '播放') +
+      '<output></output><input aria-label="歌詞時間" type="range" min="0" step="10" max="' +
       length() +
       '"></aside>'
     document.body.append(root)
@@ -135,7 +176,7 @@ const Lyrics = (() => {
       range = root.querySelector('[type=range]'),
       box = root.querySelector('article'),
       msg = root.querySelector('output')
-    const [load, clear, save, cancel] = root.querySelectorAll('nav button')
+    const [clear, load, save, cancel] = root.querySelectorAll('nav button')
     const stamp = (ms) => time(ms / 1000) + '.' + String(Math.floor((ms % 1000) / 10)).padStart(2, '0')
     let focus
     function select(row) {
@@ -149,15 +190,36 @@ const Lyrics = (() => {
       const [at, txt] = row.children
       txt.value = l.text || ''
       at.value = l.ms == null ? '' : stamp(l.ms)
-      row.onfocusin = () => select(row)
-      txt.oninput = () => {
-        if (row === box.lastChild && txt.value) add()
+      row.addEventListener('focusin', () => select(row))
+      row.onpointerdown = () => select(row)
+      row.onclick = () => select(row)
+      function erase(e) {
+        if (e.isComposing || txt.selectionStart || txt.selectionEnd || box.children.length === 1) return
+        e.preventDefault()
+        const prev = row.previousElementSibling
+        if (!prev && txt.value) return
+        const target = (prev || row.nextElementSibling).lastChild
+        const pos = prev ? target.value.length : 0
+        if (prev) target.value += txt.value
+        row.remove()
+        target.focus()
+        target.setSelectionRange(pos, pos)
+      }
+      txt.onbeforeinput = (e) => {
+        if (e.inputType === 'deleteContentBackward') erase(e)
       }
       txt.onkeydown = (e) => {
-        if (e.key === 'Enter' && !e.isComposing) {
+        if (e.isComposing) return
+        if (e.key === 'Backspace') return erase(e)
+        if (e.key === 'Enter') {
           e.preventDefault()
-          if (!row.nextSibling) add()
-          row.nextSibling.lastChild.focus()
+          const rest = txt.value.slice(txt.selectionEnd)
+          txt.value = txt.value.slice(0, txt.selectionStart)
+          add({ text: rest })
+          const next = box.lastChild
+          row.after(next)
+          next.lastChild.focus()
+          next.lastChild.setSelectionRange(0, 0)
         }
       }
       box.append(row)
@@ -165,7 +227,7 @@ const Lyrics = (() => {
     function fill(ls) {
       box.replaceChildren()
       ls.forEach(add)
-      add()
+      if (!ls.length) add()
       select(box.firstChild)
     }
     fill(lines)
@@ -187,7 +249,21 @@ const Lyrics = (() => {
       edit = null
     }
     cancel.onclick = done
+    const toggle = root.querySelector('aside button')
+    toggle.onclick = () => {
+      if (mobile) {
+        if (hasService) send('toggle')
+        else initialPlay('toggle')
+      } else action('toggle')
+    }
     const paint = () => {
+      const name = audio.paused ? '播放' : '暫停'
+      if (toggle.dataset.label !== name) {
+        toggle.dataset.label = name
+        toggle.title = name
+        toggle.setAttribute('aria-label', name)
+        toggle.innerHTML = icon(audio.paused ? 'play' : 'pause')
+      }
       range.style.setProperty('--pct', (range.value / range.max) * 100 + '%')
       msg.textContent = stamp(+range.value)
     }

@@ -5,7 +5,7 @@ try{
  New-Item -ItemType Directory -Path "$dir/LML.app/ui","$dir/Music/Audio","$dir/Android" | Out-Null
  Copy-Item LML.exe $dir
  Copy-Item LML.app/*.dll,LML.app/src/WebView2-*.txt "$dir/LML.app"
- Copy-Item LML.app/src/LML.ico "$dir/LML.app/LML-2.ico"
+ Copy-Item LML.app/src/LML.ico "$dir/LML.app/LML-2-7.ico"
  Copy-Item LML.app/ui/* "$dir/LML.app/ui"
  Copy-Item Android/LML.apk,Android/version.json "$dir/Android"
  $demo=Get-Content docs/sample/album.json -Raw|ConvertFrom-Json

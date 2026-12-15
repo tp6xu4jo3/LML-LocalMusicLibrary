@@ -21,7 +21,6 @@ public class Home extends Activity {
   SharedPreferences prefs;
   WebView web;
   ValueCallback<Uri[]> picker;
-  JSONObject pendingImport;
 
   void focus(boolean on) {
     WindowInsetsController ctl = getWindow().getInsetsController();
@@ -38,10 +37,17 @@ public class Home extends Activity {
     saving = true;
     generation++;
     io.execute(() -> {
+      boolean youtube = request.has("link");
       String result = "已加入音樂庫";
       try {
-        new Imports(this, target).run(request, files);
-        target.save();
+        if (youtube) {
+          Downloader downloader = new Downloader(this, target, request);
+          downloader.run();
+          result = "下載完成，共 " + downloader.count + " 首";
+        } else {
+          new Imports(this, target).run(request, files);
+          target.save();
+        }
       } catch (Exception failure) {
         result = "匯入未完成。" + failure.getMessage();
       }
@@ -50,7 +56,10 @@ public class Home extends Activity {
         saving = false;
         displayed = false;
         if (!isDestroyed()) {
-          message(note);
+          if (youtube) js(
+            "downloadProgress(" + JSONObject.quote(note) + ",true," + note.startsWith("下載完成") + ")"
+          );
+          else message(note);
           reload();
         }
       });
@@ -64,7 +73,8 @@ public class Home extends Activity {
   }
 
   boolean loaded, active, saving, wants, displayed, screenOn;
-  int generation, ticks;
+  int generation, ticks, checkTicks;
+  boolean checking;
   volatile Spectrum spectrum;
 
   static final String BASE = "https://lml.invalid/";
@@ -125,7 +135,7 @@ public class Home extends Activity {
             if (
               u.toString().startsWith(BASE) &&
               path.matches(
-                "/(mark[.]png|index[.]html|desktop[.]css|mobile[.]css|shared[.]js|lyrics[.]js|motion[.]js|mobile[.]js)"
+                "/(mark[.]png|index[.]html|desktop[.]css|mobile[.]css|shared[.]js|download[.]js|lyrics[.]js|motion[.]js|mobile[.]js)"
               )
             ) return new WebResourceResponse(
               path.endsWith("png")
@@ -272,6 +282,21 @@ public class Home extends Activity {
         );
       }
       if (p != null && p.playing && ++ticks % 50 == 0) p.remember();
+      if (++checkTicks % 20 == 0 && library != null && !saving && !checking) {
+        checking = true;
+        Library snapshot = library;
+        io.execute(() -> {
+          boolean changed = false;
+          try {
+            changed = snapshot.hasNewIndex();
+          } catch (Exception ignored) {}
+          final boolean refresh = changed;
+          runOnUiThread(() -> {
+            checking = false;
+            if (refresh && active && snapshot == library && !isDestroyed()) reload();
+          });
+        });
+      }
       handler.postDelayed(this, 200);
     }
   };
@@ -388,16 +413,6 @@ public class Home extends Activity {
     }
     if (result != RESULT_OK || data == null) return;
     Uri u = data.getData();
-    if (req == 3 && pendingImport != null) {
-      List<Uri> files = new ArrayList<>();
-      if (data.getClipData() != null) {
-        ClipData clip = data.getClipData();
-        for (int i = 0; i < clip.getItemCount(); i++) files.add(clip.getItemAt(i).getUri());
-      } else if (u != null) files.add(u);
-      download(pendingImport, files);
-      pendingImport = null;
-      return;
-    }
     if (req == 1) {
       try {
         if (!android.provider.DocumentsContract.getTreeDocumentId(u).endsWith(":Music/LML")) {
@@ -456,9 +471,9 @@ public class Home extends Activity {
       runOnUiThread(() -> {
         try {
           if (!isDestroyed()) {
-            if (saving && !action.equals("focus") && !action.equals("rotation")) message(
-              "正在處理曲庫，請稍候"
-            );
+            if (
+              saving && !action.matches("focus|rotation|play|toggle|queue|prev|next|shuffle|repeat|jump|seek")
+            ) message("正在處理曲庫，請稍候");
             else command(action, new JSONObject(data));
           }
         } catch (Exception e) {
@@ -494,19 +509,6 @@ public class Home extends Activity {
         break;
       case "download":
         download(data, null);
-        break;
-      case "external":
-        Uri u = Uri.parse(data.getString("url"));
-        if ("https".equals(u.getScheme())) startActivity(new Intent(Intent.ACTION_VIEW, u));
-        break;
-      case "import":
-        pendingImport = data;
-        startActivityForResult(
-          new Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .setType("audio/*")
-            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true),
-          3
-        );
         break;
       case "lyrics":
         change(() -> library.tracks.get(data.getString("id")).put("lyrics", data.getString("value")));

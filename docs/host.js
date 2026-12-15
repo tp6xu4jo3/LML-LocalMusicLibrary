@@ -43,6 +43,7 @@ function onHostMessage({ data: d }) {
     document.activeElement?.blur()
     hideMiniControls()
     mini.hidden = !d.mini
+    requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('swapping')))
     document.body.classList.toggle('inMini', d.mini)
     return
   }

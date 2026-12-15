@@ -48,7 +48,7 @@ static class Setup
                 Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "LML.lnk"));
             link.TargetPath = app;
             link.WorkingDirectory = root;
-            link.IconLocation = Path.Combine(root, "LML.app", "LML-2.ico") + ",0";
+            link.IconLocation = Path.Combine(root, "LML.app", "LML-2-7.ico") + ",0";
             link.Save();
             SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
             System.Diagnostics.Process.Start(app);

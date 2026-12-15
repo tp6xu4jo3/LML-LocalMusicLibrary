@@ -39,9 +39,10 @@ function action(a, i, anchor) {
       hideMiniControls()
       send(a)
       break
+    case 'mini':
+      return switchMini()
     case 'close':
     case 'max':
-    case 'mini':
     case 'scan':
       send(a)
       break
@@ -370,28 +371,9 @@ function action(a, i, anchor) {
     case 'download':
       downloads()
       break
-    case 'fetch': {
-      const link = $('#link').value.trim()
-      if (!link) return $('#link').focus()
-      const kind = $('#kind').value,
-        i = $('#folder')?.value,
-        existing = i !== undefined && i !== '' ? (kind === 'Albums' ? albums : lists)[i] : null
-      const target = existing?.id || ''
-      const folder = existing?.title || $('#custom')?.value.trim() || ''
-      $('dialog fieldset').disabled = true
-      busy = true
-      $('[data-a=fetch]').disabled = true
-      $('#status').textContent = downloadState = '正在取得音訊資訊…'
-      send('download', {
-        link,
-        artist: $('#albumArtist')?.value.trim() || '',
-        format: $('#format').value,
-        folder,
-        kind,
-        target,
-      })
+    case 'fetch':
+      submitDownload()
       break
-    }
   }
 }
 const flyout = document.createElement('section')
@@ -747,6 +729,10 @@ document.addEventListener('pointerup', (e) => finishDrag(e))
 document.addEventListener('pointercancel', (e) => finishDrag(e, true))
 window.addEventListener('blur', () => finishDrag(null, true))
 document.onclick = (e) => {
+  if (e.target.closest('footer') && !e.target.closest('button,input,[data-a],a,label') && current) {
+    stage.hidden = false
+    return
+  }
   if (performance.now() < blockClick) return
   const row = e.target.closest('#page .row[data-file]')
   if (choosing && row) {

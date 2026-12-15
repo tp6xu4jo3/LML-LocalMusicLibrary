@@ -544,7 +544,7 @@ function render() {
   } else if (route === 'artist') {
     const a = artists.find((x) => x.name === selected)
     if (!a) return go('home')
-    shown = artistSingles ? singles.filter((t) => t.artist === a.name) : a.tracks
+    shown = (artistSingles ? singles.filter((t) => t.artist === a.name) : a.tracks).slice().reverse()
     const filter =
       '<button class="soloFilter" data-a="filterSingles" aria-pressed="' +
       artistSingles +

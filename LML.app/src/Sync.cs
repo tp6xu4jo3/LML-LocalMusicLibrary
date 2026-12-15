@@ -20,6 +20,8 @@ partial class Player
     {
         public Dictionary<string, long> files = new Dictionary<string, long>();
         public long space;
+        public string identity;
+        public abstract Device Reopen();
         public abstract byte[] Read(string key);
         public abstract void PutFile(string key, byte[] bytes);
         public abstract void Remove(string key);
@@ -48,7 +50,7 @@ partial class Player
         [DllImport(dll, CharSet = CharSet.Unicode, ExactSpelling = true)]
         static extern int Drop(IntPtr handle, string name);
         IntPtr handle;
-        public string identity;
+        public override Device Reopen(){Dispose(); return new Usb();}
         public Usb(bool probe = false)
         {
             string info;
@@ -211,7 +213,11 @@ partial class Player
                 existing.hash != null && t.hash != null)
                 throw new IOException("相同識別碼對應不同音檔，請重新匯入。");
             if (existing != null && !selection.tracks.Contains(original))
+            {
+                if (!String.IsNullOrEmpty(t.lyrics) && (String.IsNullOrEmpty(existing.lyrics) || src.modified > dest.modified))
+                    existing.lyrics = t.lyrics;
                 continue;
+            }
             if (existing == null)
             {
                 if (toPhone)
@@ -282,6 +288,14 @@ partial class Player
     }
     static void MatchFiles(Library pc, Snapshot mobile)
     {
+        var sources = pc.tracks.Where(t=>t.videos!=null && t.hash!=null)
+            .SelectMany(t=>t.videos.Where(v=>v!=null && Regex.IsMatch(v,"^[A-Za-z0-9_-]{11}$"))
+                                  .Select(v=>new {video=v,track=t}))
+            .GroupBy(x=>x.video).ToDictionary(g=>g.Key,g=>g.First().track);
+        foreach(var t in mobile.library.tracks.Where(t=>t.videos!=null)) {
+            var video=t.videos.FirstOrDefault(v=>v!=null && sources.ContainsKey(v));
+            if(video!=null)t.hash=sources[video].hash;
+        }
         // Phone imports use a whole-file digest. Desktop imports can use a stream digest.
         var unmatched = mobile.library.tracks
                             .Where(t => t.hash != null && mobile.files.ContainsKey(t.id) &&
@@ -310,7 +324,7 @@ partial class Player
         return Fingerprint(db) + Fingerprint(phone.library) +
                String.Join(",", Versions(d, "pc").Concat(Versions(d, "edit")));
     }
-    void Exchange(Usb d, Dictionary<string, string> m)
+    void Exchange(Device d, Dictionary<string, string> m, Action<object> publish)
     {
         if (m["mode"] == "update")
         {
@@ -318,7 +332,7 @@ partial class Player
                 Json.Deserialize<Dictionary<string, int>>(File.ReadAllText("Android/version.json"))["code"];
             var key = "Updates/LML-" + code + ".apk";
             d.Send(key, File.ReadAllBytes("Android/LML.apk"));
-            Post(new { syncEnd = "安裝檔已送達。請在手機開啟 Music/LML/" + key + " 完成安裝。" });
+            publish(new { syncEnd = "安裝檔已送達。請在手機開啟 Music/LML/" + key + " 完成安裝。" });
             return;
         }
         var db = ReadDb();
@@ -327,7 +341,7 @@ partial class Player
         var token = d.identity + Token(d, db, mobile);
         if (m["mode"] == "scan")
         {
-            Post(new { exchange = new { token, pc = db, phone = mobile.library } });
+            publish(new { exchange = new { token, pc = db, phone = mobile.library } });
             return;
         }
         if (token != m["token"])
@@ -335,11 +349,13 @@ partial class Player
         var pc = new Snapshot { library = db };
         var incoming = Json.Deserialize<Selection>(m["incoming"]);
         var outgoing = Json.Deserialize<Selection>(m["outgoing"]);
+        if(outgoing.tracks.Length+outgoing.albums.Length+outgoing.playlists.Length+incoming.tracks.Length+incoming.albums.Length+incoming.playlists.Length==0)
+            throw new IOException("沒有可傳送的項目");
         var before = Json.Deserialize<Snapshot>(Json.Serialize(mobile));
         int total = CountTracks(pc.library, outgoing) + CountTracks(before.library, incoming), completed = 0;
         Action<string> report = title =>
         {
-            Post(new { syncText = (completed + 1) + "/" + total + "　" + title,
+            publish(new { syncText = (completed + 1) + "/" + total + "　" + title,
                        percent = 100 * completed / Math.Max(1, total) });
             completed++;
         };
@@ -349,8 +365,7 @@ partial class Player
         {
             mobile.library.modified = Math.Max(NowMs(), before.library.modified + 1);
             // Reopen after copying to detect edits made on the phone while audio was in transit.
-            d.Dispose();
-            using (var verify = new Usb())
+            using (var verify = d.Reopen())
             {
                 var current = Mobile(verify);
                 MatchFiles(ReadDb(), current);
@@ -364,14 +379,21 @@ partial class Player
                                 .Concat(new[] { NowMs() })
                                 .Max();
                 verify.Send("State/pc-" + stamp + "-" + Digest(payload) + ".json", payload);
-                foreach (var old in Versions(verify, "pc").Skip(2))
-                    verify.Remove(old);
+                using(var fresh=verify.Reopen()){
+                    if(fresh.identity!=d.identity || Fingerprint(Mobile(fresh).library)!=Fingerprint(mobile.library))
+                        throw new IOException("手機未重新讀到此次索引，請保持解鎖並重新比對");
+                    foreach(var pair in mobile.files.Where(x=>!before.files.ContainsKey(x.Key)))
+                        if(!fresh.files.ContainsKey(pair.Value))throw new IOException("手機找不到已傳送音檔，請重新比對");
+                    foreach(var old in Versions(fresh,"pc").Skip(2))fresh.Remove(old);
+                }
             }
         }
         if (incoming.tracks.Length + incoming.albums.Length + incoming.playlists.Length > 0)
-            WriteDb(db, true);
-
-        Post(new { syncEnd = "同步完成。請將手機 LML 切回前景以載入歌曲。" });
+        {
+            WriteDb(db,true);
+            if(Fingerprint(ReadDb())!=Fingerprint(db))throw new IOException("電腦曲庫驗證失敗");
+        }
+        publish(new {syncEnd=String.Format("已驗證同步。電腦 → 手機 {0} 項，手機 → 電腦 {1} 項。",outgoing.tracks.Length+outgoing.albums.Length+outgoing.playlists.Length,incoming.tracks.Length+incoming.albums.Length+incoming.playlists.Length)});
     }
     async Task StartSync(Dictionary<string, string> m)
     {
@@ -380,7 +402,7 @@ partial class Player
         try
         {
             await Task.Run(() =>
-                           { using (var d = new Usb()) lock (dbLock) Exchange(d, m); });
+                           { using (var d = new Usb()) lock (dbLock) Exchange(d, m, Post); });
         }
         catch (Exception ex)
         {

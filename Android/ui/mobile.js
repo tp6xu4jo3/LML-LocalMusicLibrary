@@ -224,7 +224,9 @@ function draw() {
   } else if (route === 'artist') {
     const a = artists.find((x) => x.name === subject)
     if (!a) return go('home')
-    const ids = solo ? db.singles.filter((id) => tracks.get(id)?.artist === a.name) : a.ids
+    const ids = (solo ? db.singles.filter((id) => tracks.get(id)?.artist === a.name) : a.ids)
+      .slice()
+      .reverse()
     html =
       backBtn +
       '<section class="artistHero"><img class="haze" alt="" src="' +
@@ -831,9 +833,12 @@ document.onclick = (e) => {
     return
   }
   if (b.dataset.a === 'version') {
-    toast('v2.0')
-    clearTimeout(toastTimer)
-    toastTimer = setTimeout(() => ($('#toast').hidden = true), 1000)
+    document.querySelector('.versionBadge')?.remove()
+    const badge = document.createElement('small')
+    badge.className = 'versionBadge'
+    badge.textContent = 'v2.0'
+    document.body.append(badge)
+    setTimeout(() => badge.remove(), 1000)
     return
   }
   const { a, v } = b.dataset
@@ -852,7 +857,10 @@ document.onclick = (e) => {
     case 'art':
       break
     case 'download':
-      downloadDialog()
+      downloads()
+      break
+    case 'fetch':
+      submitDownload()
       break
     case 'lyrics':
       Lyrics.toggle()
@@ -927,7 +935,7 @@ document.onclick = (e) => {
       pendingOrder = null
       modes()
       send(a)
-      toast(random ? '隨機播放' : '依序播放')
+
       break
     case 'repeat':
       repeat = (repeat + 1) % 3
@@ -1142,30 +1150,21 @@ function removeRecords(ids, albums = []) {
     ],
   ])
 }
-function downloadDialog() {
-  show(
-    '下載音樂',
-    '<section class="importer"><input id="record" placeholder="專輯名稱（留空加入單曲）"><input id="performer" placeholder="藝人"><textarea rows="5" id="urls" placeholder="HTTPS 音檔網址，每行一首"></textarea><button class="pill" id="fetch">下載</button><button id="pick">匯入本機音檔</button><button id="demo">下載 LML Preview</button></section>',
-  )
-  const meta = () => ({ album: $('#record').value.trim(), artist: $('#performer').value.trim() })
-  $('#fetch').onclick = () => {
-    const urls = $('#urls').value.trim().split(/\s+/)
-    if (!urls.every((u) => /^https:\/\//i.test(u))) return toast('請貼上 HTTPS 音檔網址')
-    const video = urls.find((u) => /^https:\/\/([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(u))
-    if (video) {
-      send('external', { url: video })
-      return
+
+let busy = false,
+  downloadState = ''
+function downloadProgress(text, done = false, ok = false) {
+  downloadState = text
+  busy = !done
+  if ($('#status')) $('#status').textContent = text
+  if (done && $('#link')) {
+    if (ok) modal.close()
+    else {
+      $('dialog fieldset').disabled = false
+      $('dialog fieldset').hidden = false
+      $('[data-a=fetch]').disabled = false
+      $('[data-a=fetch]').hidden = false
     }
-    send('download', { ...meta(), urls })
-    modal.close()
-    toast('正在下載音樂…')
   }
-  $('#pick').onclick = () => {
-    send('import', meta())
-    modal.close()
-  }
-  $('#demo').onclick = () => {
-    send('demo')
-    modal.close()
-  }
+  if (done) toast(text)
 }

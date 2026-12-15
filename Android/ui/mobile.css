@@ -736,15 +736,18 @@ main img {
   opacity: 0.55;
 }
 #stage.sing:not(.verseFull, .immersed) .verses {
-  bottom: calc(158px + 6vh);
+  bottom: var(--timeline-height, calc(180px + 9vh));
 }
-#stage.sing .scene {
-  isolation: auto;
+#stage.sing::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #04060ba8;
+  z-index: 2;
+  pointer-events: none;
 }
-#stage.sing .scene canvas {
-  position: fixed;
-  height: 100%;
-  width: 100%;
+#stage.sing .verses {
+  background: transparent;
 }
 #stage.sing:has(.verses) .controls,
 #stage.sing .timeline,
@@ -765,22 +768,6 @@ main img {
     inset: 0 55% 0 0;
   }
 }
-.importer {
-  display: grid;
-  gap: 14px;
-}
-.importer textarea {
-  font: inherit;
-  background: #111216;
-  color: white;
-  border: none;
-  padding: 14px;
-  border-radius: 12px;
-  width: 100%;
-}
-.importer button {
-  min-height: 42px;
-}
 .lineEditor nav {
   font-size: 13px;
   gap: 5px;
@@ -790,4 +777,29 @@ main img {
 }
 .lineEditor .pill {
   padding: 7px 12px;
+}
+
+.versionBadge {
+  position: fixed;
+  top: 52px;
+  left: var(--pad);
+  padding: 5px 14px;
+  border-radius: 12px;
+  background: #22272e;
+  color: var(--accent);
+  z-index: 90;
+}
+body button.white:hover,
+body button.pill:hover {
+  background: white;
+  color: #090b10;
+  box-shadow: none;
+}
+body button.white:active,
+body button.pill:active {
+  background: var(--accent);
+}
+.hero .actions [data-a='playAll'] {
+  min-width: 116px;
+  width: 116px;
 }

@@ -32,7 +32,7 @@ mini.onpointercancel = () => {
   miniPress = null
 }
 mini.onclick = (e) => {
-  if (!e.target.closest('button,input,.miniBar') && (miniPress || e.detail === 0)) send('mini')
+  if (!e.target.closest('button,input,.miniBar') && (miniPress || e.detail === 0)) switchMini()
   miniPress = null
 }
 function now() {
@@ -178,3 +178,10 @@ vol.oninput = miniVolume.oninput = function () {
   }
 }
 vol.oninput()
+
+function switchMini() {
+  if (document.body.classList.contains('swapping')) return
+  document.body.classList.add('swapping')
+  requestAnimationFrame(() => requestAnimationFrame(() => send('mini')))
+  setTimeout(() => document.body.classList.remove('swapping'), 850)
+}

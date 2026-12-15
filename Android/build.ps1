@@ -13,7 +13,8 @@ try {
     javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$tools/core-lambda-stubs.jar;$api" -d "$dir/classes" (Get-ChildItem src/*.java).FullName
     jar cf "$dir/java.jar" -C "$dir/classes" .
     java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --lib $api --min-api 30 --output $dir "$dir/java.jar"
-    jar uf "$dir/base.apk" -C $dir classes.dex
+    & "$PSScriptRoot/runtime.ps1" $dir
+    jar uf "$dir/base.apk" -C $dir classes.dex -C $dir lib
     & "$tools/zipalign.exe" -f 4 "$dir/base.apk" "$dir/aligned.apk"
     $ks='signing/lml.p12'
     if(!(Test-Path $ks)){

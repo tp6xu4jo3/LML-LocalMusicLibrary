@@ -98,6 +98,22 @@ final class Library {
     return docs.get("Covers/" + key);
   }
 
+  boolean hasNewIndex() throws Exception {
+    Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(
+      tree,
+      DocumentsContract.getDocumentId(docs.get("State"))
+    );
+    try (Cursor c = resolver.query(children, new String[] { "_display_name" }, null, null, null)) {
+      if (c != null) while (c.moveToNext()) {
+        String key = "State/" + c.getString(0);
+        if (
+          key.matches("State/pc-[0-9]{13}-[a-f0-9]{64}[.]json") && (base == null || key.compareTo(base) > 0)
+        ) return true;
+      }
+    }
+    return false;
+  }
+
   void list(String prefix, String id) throws Exception {
     Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
     try (

@@ -1832,11 +1832,14 @@ dialog:has(#exchange) .heading {
 .panes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
   gap: 3vw;
   min-height: 0;
   flex: 1;
 }
 .panes > section {
+  min-height: 0;
+  overflow: hidden;
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto auto 24%;
   gap: 8px;
@@ -1879,7 +1882,12 @@ dialog:has(#exchange) .heading {
 .enqueue:disabled {
   opacity: 0.4;
 }
-#transfer {
+#exchange #transfer {
+  width: 100px;
+  min-width: 0;
+  max-width: 100px;
+  height: 46px;
+  padding: 0;
   position: absolute;
   left: 50%;
   bottom: 10%;
@@ -1887,10 +1895,10 @@ dialog:has(#exchange) .heading {
   border: 4px solid #191b21;
 }
 .waiting {
-  margin-right: 32px;
+  margin-right: 52px;
 }
 .panes > section + section .waiting {
-  margin: 0 0 0 32px;
+  margin: 0 0 0 52px;
 }
 .resolution {
   position: absolute;
@@ -2001,8 +2009,17 @@ dialog:has(#exchange) .heading {
   user-select: text;
   outline: none;
 }
-.lineEditor .picked input {
-  border-color: var(--accent);
+.lineEditor .picked {
+  background: #88ecde10;
+  border-radius: 6px;
+}
+.lineEditor nav .pill {
+  color: #090b10;
+  background: var(--accent);
+  width: auto;
+}
+.lineEditor nav button[title='匯入 TXT'] svg {
+  transform: rotate(180deg);
 }
 .lineEditor article input:first-child {
   color: var(--accent);
@@ -2025,5 +2042,31 @@ dialog:has(#exchange) .heading {
   z-index: 100;
 }
 dialog:has(#exchange):not([open]) {
+  display: none;
+}
+
+body.swapping::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: #0a0b0e;
+  pointer-events: all;
+}
+.hero .actions [data-a='start'] {
+  min-width: 134px;
+}
+#stage .verses .followTime {
+  position: absolute;
+  top: 12px;
+  left: 4%;
+  right: auto;
+  transform: none;
+  border-radius: 30px;
+  background: #253638;
+  color: var(--accent);
+  padding: 8px 18px;
+}
+#stage .verses .followTime[hidden] {
   display: none;
 }

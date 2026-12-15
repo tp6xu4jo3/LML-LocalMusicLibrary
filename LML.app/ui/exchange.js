@@ -18,6 +18,14 @@ function openExchange({ pc, phone, token }) {
       if (attr === 'trackIds') return t.trackIds.map((id) => keys.get(id) || id)
       return t[attr] ?? null
     }
+    const lyricChanges = new Set(
+      db.tracks
+        .filter((t) => {
+          const old = match(t)
+          return old && t.lyrics && t.lyrics !== old.lyrics && (!old.lyrics || db.modified > other.modified)
+        })
+        .map((t) => t.id),
+    )
     const items = Object.keys(groups).flatMap((k) =>
       db[k]
         .slice()
@@ -40,6 +48,8 @@ function openExchange({ pc, phone, token }) {
             return []
           if (
             old &&
+            !(k === 'albums' && t.entries.some((e) => lyricChanges.has(e.trackId))) &&
+            !(k === 'playlists' && t.trackIds.some((id) => lyricChanges.has(id))) &&
             attrs.every((a) => JSON.stringify(canonical(t, a)) === JSON.stringify(old[a] ?? null)) &&
             (k !== 'tracks' || db.artistCovers[t.artist] === other.artistCovers[t.artist])
           )

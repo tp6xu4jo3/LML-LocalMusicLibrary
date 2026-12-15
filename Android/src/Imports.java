@@ -135,35 +135,7 @@ final class Imports {
           (demo && sample.getString("hash").equals(known.optString("hash")))
         ) id = known.getString("id");
         if (!lib.tracks.containsKey(id)) {
-          if (!lib.docs.containsKey(path)) {
-            Uri target = DocumentsContract.createDocument(
-              lib.resolver,
-              lib.docs.get("Audio"),
-              "application/octet-stream",
-              file
-            );
-            if (target == null) throw new IOException("無法寫入");
-            try {
-              try (
-                InputStream in = new FileInputStream(temp);
-                OutputStream out = lib.resolver.openOutputStream(target, "wt")
-              ) {
-                byte[] buf = new byte[65536];
-                int n;
-                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
-              }
-              try (InputStream in = lib.resolver.openInputStream(target)) {
-                byte[] buf = new byte[65536];
-                int n;
-                while ((n = in.read(buf)) != -1) digest.update(buf, 0, n);
-                if (!hash.equals(hex(digest.digest()))) throw new IOException("音訊驗證失敗");
-              }
-              lib.docs.put(path, target);
-            } catch (Exception e) {
-              DocumentsContract.deleteDocument(lib.resolver, target);
-              throw e;
-            }
-          }
+          store(temp, path, hash, file);
           String key = demo ? sample.getString("hash") : hash;
           JSONObject t = new JSONObject()
             .put("id", id)
@@ -201,5 +173,118 @@ final class Imports {
           .put("entries", entries)
       );
     }
+  }
+
+  void store(File temp, String path, String hash, String file) throws Exception {
+    if (!lib.docs.containsKey(path)) {
+      Uri target = DocumentsContract.createDocument(
+        lib.resolver,
+        lib.docs.get("Audio"),
+        "application/octet-stream",
+        file
+      );
+      if (target == null) throw new IOException("無法寫入");
+      try {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (
+          InputStream in = new FileInputStream(temp);
+          OutputStream out = lib.resolver.openOutputStream(target, "wt")
+        ) {
+          byte[] buf = new byte[65536];
+          int n;
+          while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+        }
+        try (InputStream in = lib.resolver.openInputStream(target)) {
+          byte[] buf = new byte[65536];
+          int n;
+          while ((n = in.read(buf)) != -1) digest.update(buf, 0, n);
+          if (!hash.equals(hex(digest.digest()))) throw new IOException("音訊驗證失敗");
+        }
+        lib.docs.put(path, target);
+      } catch (Exception e) {
+        DocumentsContract.deleteDocument(lib.resolver, target);
+        throw e;
+      }
+    }
+  }
+
+  void accept(JSONObject request, JSONObject meta, File audio) throws Exception {
+    String video = meta.getString("id");
+    String title = meta.optString("title", video);
+    String artist = request.optString("artist", "").trim();
+    String performer = artist.isEmpty()
+      ? meta.optString("artist", meta.optString("uploader", "本機音樂"))
+      : artist;
+    String kind = request.getString("kind");
+    MessageDigest digest = MessageDigest.getInstance("SHA-256");
+    try (InputStream in = new FileInputStream(audio)) {
+      byte[] block = new byte[65536];
+      int n;
+      while ((n = in.read(block)) != -1) digest.update(block, 0, n);
+    }
+    String hash = hex(digest.digest());
+    JSONObject song = null;
+    for (JSONObject t : lib.tracks.values()) {
+      JSONArray videos = t.optJSONArray("videos");
+      if (hash.equals(t.optString("hash"))) song = t;
+      if (videos != null) for (int i = 0; i < videos.length(); i++) if (
+        video.equals(videos.optString(i))
+      ) song = t;
+      if (song != null) break;
+    }
+    if (song == null) {
+      String ext = audio.getName().substring(audio.getName().lastIndexOf('.') + 1);
+      if (!ext.matches("opus|webm|m4a|flac|mp3|wav|ogg|aac")) throw new IOException("音訊格式無法匯入");
+      String file = hash + "." + ext, path = "Audio/" + file;
+      store(audio, path, hash, file);
+      String key = uid();
+      song = new JSONObject()
+        .put("id", key)
+        .put("name", title)
+        .put("title", title)
+        .put("artist", performer)
+        .put("file", file)
+        .put("hash", hash)
+        .put("sourceHash", hash)
+        .put("seconds", meta.optDouble("duration", 0))
+        .put("videos", new JSONArray().put(video));
+      lib.root.getJSONObject("files").put(key, path);
+      lib.db.getJSONArray("tracks").put(song);
+      lib.tracks.put(key, song);
+    } else if (!artist.isEmpty() && kind.equals("Singles")) song.put("artist", artist);
+    String id = song.getString("id");
+    if (kind.equals("Singles")) {
+      append(lib.db.getJSONArray("singles"), id, false);
+      return;
+    }
+    boolean album = kind.equals("Albums");
+    JSONArray groups = lib.db.getJSONArray(album ? "albums" : "playlists");
+    String target = request.optString("target", "");
+    String name = request.optString("folder", "");
+    if (name.isEmpty()) name = meta.optString("playlist_title", meta.optString("album", title));
+    JSONObject selected = null;
+    for (int i = 0; i < groups.length(); i++) {
+      JSONObject g = groups.getJSONObject(i);
+      if (target.isEmpty() ? name.equals(g.optString("title")) : target.equals(g.optString("id"))) {
+        selected = g;
+        break;
+      }
+    }
+    if (selected == null) {
+      selected = new JSONObject().put("id", uid()).put("title", name);
+      if (album) selected.put("artist", performer).put("entries", new JSONArray()).put("year", 0);
+      else selected.put("art", 0).put("trackIds", new JSONArray());
+      groups.put(selected);
+    }
+    request.put("target", selected.getString("id"));
+    append(selected.getJSONArray(album ? "entries" : "trackIds"), id, album);
+  }
+
+  void append(JSONArray items, String id, boolean album) throws Exception {
+    for (int i = 0; i < items.length(); i++) if (
+      id.equals(album ? items.getJSONObject(i).getString("trackId") : items.getString(i))
+    ) return;
+    if (album) items.put(new JSONObject().put("trackId", id).put("number", items.length() + 1));
+    else items.put(id);
   }
 }
