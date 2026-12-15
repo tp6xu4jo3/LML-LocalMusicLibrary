@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/mark.png" width="142" alt="LML"></p>
+<p align="center"><img src="docs/logo.svg" width="320" alt="LML"></p>
 
 <h1 align="center">LML · Local Music Library</h1>
 
@@ -12,7 +12,7 @@
 
 ## 開始使用
 
-**Windows**　開啟安裝程式，從桌面啟動 LML。點「下載」貼上有權使用的 YouTube 或 YouTube Music 連結，首次使用依提示安裝下載元件。
+**Windows**　從桌面啟動 LML，點「下載」並貼上 YouTube 或 YouTube Music 連結。LML 使用 [yt-dlp](https://github.com/yt-dlp/yt-dlp) 下載歌曲、專輯和播放清單，首次使用時請依提示安裝下載元件。
 
 **Android**　開啟 APK 安裝，在手機內部儲存空間的 Music 下建立並選取 LML 資料夾。首次使用空白曲庫時會連網下載示範專輯，約 31 MB。點「下載」可匯入本機音檔，或貼上 HTTPS 音檔直連，每行一首。填入專輯名稱即可整批收錄。
 
