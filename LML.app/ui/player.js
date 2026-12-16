@@ -179,9 +179,15 @@ vol.oninput = miniVolume.oninput = function () {
 }
 vol.oninput()
 
+let miniFallback
+function finishMiniSwitch() {
+  clearTimeout(miniFallback)
+  document.body.classList.remove('swapping')
+}
 function switchMini() {
   if (document.body.classList.contains('swapping')) return
   document.body.classList.add('swapping')
   requestAnimationFrame(() => requestAnimationFrame(() => send('mini')))
-  setTimeout(() => document.body.classList.remove('swapping'), 850)
+  clearTimeout(miniFallback)
+  miniFallback = setTimeout(finishMiniSwitch, 4000)
 }

@@ -424,6 +424,7 @@ button.active:hover {
   padding: 30px 0;
 }
 footer {
+  cursor: pointer;
   position: absolute;
   bottom: 0;
   width: 100%;
@@ -777,16 +778,17 @@ fieldset {
   scrollbar-width: thin;
 }
 .artists button {
-  gap: 14px;
-  text-align: left;
-  min-width: 175px;
-  max-width: 270px;
-  justify-content: flex-start;
+  flex: 0 0 124px;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  text-align: center;
   color: white;
 }
+.artists .cut { max-width: 100%; }
 .artists img {
-  width: 58px;
-  height: 58px;
+  width: 100px;
+  height: 100px;
   border-radius: 50%;
   object-fit: cover;
   transition: 0.25s;
@@ -926,9 +928,7 @@ dialog .row .sub {
   .album {
     flex-basis: calc((100% - 48px) / 4);
   }
-  .artists button {
-    min-width: 150px;
-  }
+
 }
 .search input:focus,
 .search input:focus-visible {
@@ -1369,8 +1369,8 @@ main {
     transition: none;
   }
 }
-.inMini > :not(#mini) {
-  visibility: hidden;
+body.inMini > :not(#mini), body.swapping > :not(#mini) {
+  display: none !important;
 }
 #mini {
   touch-action: none;
@@ -2070,3 +2070,14 @@ body.swapping::after {
 #stage .verses .followTime[hidden] {
   display: none;
 }
+
+.catalog :is(.artists, .albums) {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 172px), 1fr));
+  overflow: visible;
+  row-gap: 26px;
+}
+.catalog .artists {grid-template-columns:repeat(auto-fill,minmax(124px,1fr));justify-items:center}
+.catalog .artists button {width:100%}
+#exchange .chooseNew {float:right; color:var(--accent); font-size:14px}
+#exchange .diff button:disabled {opacity:.55;cursor:default}

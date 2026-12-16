@@ -19,6 +19,7 @@ final class Downloader {
   final Library lib;
   final JSONObject request;
   int count;
+  String stage = "準備元件";
 
   Downloader(Home home, Library lib, JSONObject request) {
     this.home = home;
@@ -81,7 +82,10 @@ final class Downloader {
 
   void unpack(String name, String tool, String sha) throws Exception {
     File folder = new File(root, name), marker = new File(folder, "ready");
-    if (marker.exists()) return;
+    if (marker.exists()) {
+      restoreLinks(folder);
+      return;
+    }
     status("首次準備 " + tool + "，請稍候…");
     File aar = new File(root, name + ".aar");
     fetch(MAVEN + name + "/0.18.1/" + name + "-0.18.1.aar", sha, aar);
@@ -105,9 +109,26 @@ final class Downloader {
           }
         }
       }
+      restoreLinks(folder);
       marker.createNewFile();
     }
     aar.delete();
+  }
+
+  // ZipInputStream extracts Unix symlinks as plain text. Repair existing installs too.
+  void restoreLinks(File folder) throws IOException {
+    File dir = new File(folder, "usr/lib");
+    File[] libs = dir.listFiles();
+    if (libs == null) throw new IOException("找不到下載元件的程式庫");
+    for (File file : libs) {
+      if (!file.getName().startsWith("lib") || !file.isFile() || file.length() > 160) continue;
+      String target = new String(java.nio.file.Files.readAllBytes(file.toPath()), "UTF-8");
+      if (!target.matches("lib[A-Za-z0-9_+.-]+[.]so([.][0-9]+)*") || !new File(dir, target).isFile()) continue;
+      File tmp = new File(dir, file.getName() + ".link");
+      tmp.delete();
+      java.nio.file.Files.createSymbolicLink(tmp.toPath(), new File(target).toPath());
+      if (!tmp.renameTo(file)) throw new IOException("無法修復 " + file.getName());
+    }
   }
 
   String exe(String name) {
@@ -118,6 +139,7 @@ final class Downloader {
     ProcessBuilder b = new ProcessBuilder(args).directory(job).redirectErrorStream(true);
     Map<String, String> env = b.environment();
     env.put("HOME", root.getPath());
+    env.put("PATH", bin + ":" + env.get("PATH"));
     env.put("TMPDIR", home.getCacheDir().getPath());
     env.put("PYTHONHOME", python.getPath());
     env.put("SSL_CERT_FILE", python + "/etc/tls/cert.pem");
@@ -128,7 +150,11 @@ final class Downloader {
   }
 
   File convert(File job, File input, String fmt) throws Exception {
-    if (fmt.equals("best")) return input;
+    if (fmt.equals("best") && !input.getName().endsWith(".mp4")) return input;
+    if (fmt.equals("best")) {
+      unpack("ffmpeg", "ffmpeg", FF);
+      fmt = "m4a";
+    }
     Map<String, String> codecs = new HashMap<>();
     String[] names = { "opus", "mp3", "m4a", "wav", "flac", "aac", "alac", "vorbis" };
     String[] encoders = { "libopus", "libmp3lame", "aac", "pcm_s16le", "flac", "aac", "alac", "libvorbis" };
@@ -170,6 +196,7 @@ final class Downloader {
     root.mkdirs();
     unpack("library", "python", PY);
     if (!format.equals("best")) unpack("ffmpeg", "ffmpeg", FF);
+    stage = "準備 yt-dlp";
     status("正在準備 yt-dlp…");
     fetch("https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp", YT, script);
     File job = new File(home.getCacheDir(), Imports.uid());
@@ -190,7 +217,7 @@ final class Downloader {
           "--max-filesize",
           "512M",
           "-f",
-          "bestaudio",
+          "bestaudio/best[ext=mp4]",
           "-o",
           "%(id)s.%(ext)s",
           "--print",
@@ -205,29 +232,36 @@ final class Downloader {
       );
       else args.add("--yes-playlist");
       Collections.addAll(args, "--", url);
+      stage = "取得音訊";
       status("正在取得音訊資訊…");
       Process p = start(job, args);
-      String error = "無法下載，請確認連結與歌曲是否公開";
+      String error = "", detail = "";
       try (BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"))) {
         String line;
         while ((line = reader.readLine()) != null) {
           if (!line.startsWith("LML{")) {
-            if (line.startsWith("ERROR:")) error = line.substring(0, Math.min(240, line.length()));
+            if (!line.trim().isEmpty()) detail = line.substring(0, Math.min(260, line.length()));
+            if (line.startsWith("ERROR:")) error = detail;
             continue;
           }
           JSONObject meta = new JSONObject(line.substring(3));
           File input = new File(job, new File(meta.getString("filepath")).getName());
           if (!input.isFile()) throw new IOException("找不到音檔");
           status("第 " + (count + 1) + " 首 · " + meta.optString("title"));
+          stage = "轉換音訊";
           File media = convert(job, input, format);
+          stage = "寫入曲庫";
+          status("正在寫入曲庫 · " + meta.optString("title"));
           new Imports(home, lib).accept(request, meta, media);
           lib.save();
           count++;
+          stage = "取得音訊";
           input.delete();
           media.delete();
         }
         int code = p.waitFor();
-        if (count == 0) throw new IOException(error);
+        if (count == 0) throw new IOException("yt-dlp (" + code + ") " +
+          (!error.isEmpty() ? error : detail.isEmpty() ? "請確認連結與歌曲是否公開" : detail));
         if (code != 0) throw new IOException("已完成 " + count + " 首，部分歌曲無法下載");
       } finally {
         p.destroy();

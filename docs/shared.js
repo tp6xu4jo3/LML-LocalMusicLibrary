@@ -234,14 +234,17 @@ function beatZoom(ms) {
   if (age < 0 || age > 450 || !pulse) return 1
   return 1 + 0.137 * pulse * (1 - Math.exp(-age / 17)) * Math.exp(-age / 410) * (1 - (age / 450) ** 2)
 }
-function drawImmersion(g, w, h, compact, ms) {
+function drawImmersion(g, w, h, compact, ms, frame) {
   g.save()
   const immersive = g.canvas.closest('.immersed,.verseFull')
-  if (immersive) {
+  if (frame) {
+    g.translate(frame.x, frame.y)
+    g.scale(frame.stretch, 1)
+  } else if (immersive) {
     g.translate(w / 2, h / 2)
     if (w > h) g.scale(Math.min(1.55, w / h), 1)
   } else g.translate(w * (0.5 + 0.046 * (px - 0.5)), h * ((compact ? 0.38 : 0.48) + 0.04 * (py - 0.5)))
-  const size = compact ? w * 0.355 : immersive ? Math.min(w * 0.77, h * 0.46) : Math.min(w * 0.49, h * 0.85)
+  const size = frame ? frame.size : compact ? w * 0.355 : immersive ? Math.min(w * 0.77, h * 0.46) : Math.min(w * 0.49, h * 0.85)
   const zoom = beatZoom(ms)
   g.scale(zoom, zoom)
   lightOrbits(g, pattern, phase * 0.64, twist, levels, size, compact ? 156 : 264, (px - 0.5) * 0.32)

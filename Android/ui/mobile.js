@@ -43,6 +43,7 @@ let current = '',
   random = false,
   repeat = 0,
   position = 0,
+  sampledAt = 0,
   duration = 0,
   dragging = false
 let dialogAction,
@@ -126,6 +127,7 @@ function playControls(more = false, select = false) {
     '<div class="actions">' +
     label('playAll', icon('play') + '<span>' + (randomStart ? '隨機播放' : '播放') + '</span>', 'pill') +
     button('shuffleAll', 'shuffle', '切換隨機播放', 'round mixMode') +
+    (route === 'home' ? button('reload','refresh','重新掃描音樂庫','round') : '') +
     (route === 'playlists' ? button('chooseSongs', 'plus', '選擇歌曲', 'round') : '') +
     (select ? button('select', 'check', '選取歌曲', 'round selectIcon') : '') +
     (more ? button('edit', 'more', '更多選項', 'round dots') : '') +
@@ -189,6 +191,13 @@ function listCard(o) {
     o.id,
   )
 }
+function artistStrip() {
+  return '<div class="artists">' +
+      artists
+        .map((a) => label('artist', img(a.art) + names(a.name, a.ids.length + ' 首歌曲'), '', a.name))
+        .join('') +
+      '</div>'
+}
 function draw() {
   if (!db) return
   const backBtn = button('back', 'back', '返回', 'round')
@@ -206,14 +215,10 @@ function draw() {
       playControls() +
       '</section>'
     html +=
-      head('專輯', button('reload', 'refresh', '重新讀取', 'round')) + albumGrid(db.albums.slice().reverse())
+      head('專輯', label('allAlbums', '全部')) + albumGrid(db.albums.slice().reverse())
     html +=
-      head('藝人') +
-      '<div class="artists">' +
-      artists
-        .map((a) => label('artist', img(a.art) + names(a.name, a.ids.length + ' 首歌曲'), '', a.name))
-        .join('') +
-      '</div>'
+      head('藝人', label('allArtists', '全部')) +
+      artistStrip()
     html +=
       head('播放清單', button('create', 'plus', '建立播放清單', 'round')) +
       '<section class="sortLists">' +
@@ -221,6 +226,11 @@ function draw() {
       '</section>'
     html += head('隨機選曲', button('remix', 'shuffle', '換一批', 'round')) + rows(mix)
     html += label('all', '全部歌曲 <small>' + all.length + ' 首</small>' + icon('right'), 'allLink')
+  } else if (route === 'allAlbums' || route === 'allArtists') {
+    const records = route === 'allAlbums'
+    shown = []
+    html = backBtn + head(records ? '全部專輯' : '全部藝人') +
+      '<section class="catalog">' + (records ? albumGrid(db.albums.slice().reverse()) : artistStrip()) + '</section>'
   } else if (route === 'artist') {
     const a = artists.find((x) => x.name === subject)
     if (!a) return go('home')
@@ -386,7 +396,7 @@ function now() {
     '<progress max="1" value="0"></progress>'
   stage.innerHTML =
     button('back', 'x', '收起', 'round') +
-    '<div class="scene"><canvas class="wave"></canvas>' +
+    '<canvas class="wave"></canvas><div class="scene">' +
     img(cover(t)) +
     '</div><div class="meta"><h2 class="cut">' +
     esc(title(t)) +
@@ -447,7 +457,10 @@ function statusUpdate(id, playing, ms, total, shuffle, loop) {
   const next = tracks.has(id) ? id : all[0],
     changed = current !== next
   current = next
-  if (!dragging && performance.now() > seekUntil) position = id ? ms : 0
+  if (!dragging && performance.now() > seekUntil) {
+    position = id ? ms : 0
+    sampledAt = performance.now()
+  }
   duration = total > 1 ? total : tracks.get(current).seconds * 1000
   hasService = total > 0
   if (id && total > 0) {
@@ -836,7 +849,7 @@ document.onclick = (e) => {
     document.querySelector('.versionBadge')?.remove()
     const badge = document.createElement('small')
     badge.className = 'versionBadge'
-    badge.textContent = 'v2.0'
+    badge.textContent = 'v2.0.1'
     document.body.append(badge)
     setTimeout(() => badge.remove(), 1000)
     return
@@ -1047,6 +1060,7 @@ let seekUntil = 0
 function seekMobile(ms) {
   seekUntil = performance.now() + 650
   position = ms
+  sampledAt = performance.now()
   clearMotion()
   progress(ms / Math.max(1, duration))
   if (hasService) send('seek', { ms })

@@ -138,7 +138,10 @@ partial class Player
     }
     static string Fingerprint(Library db)
     {
-        return Digest(Encoding.UTF8.GetBytes(Json.Serialize(db)));
+        var covers = db.artistCovers.OrderBy(x => x.Key, StringComparer.Ordinal).ToArray();
+        return Digest(Encoding.UTF8.GetBytes(Json.Serialize(new {
+            db.version, db.tracks, db.albums, db.singles, db.playlists, covers
+        })));
     }
     static Snapshot Mobile(Device d)
     {
@@ -321,8 +324,19 @@ partial class Player
     }
     static string Token(Device d, Library db, Snapshot phone)
     {
-        return Fingerprint(db) + Fingerprint(phone.library) +
-               String.Join(",", Versions(d, "pc").Concat(Versions(d, "edit")));
+        // Compare the active snapshot only. Rotating history and matching hashes are not edits.
+        var files = phone.files.OrderBy(x => x.Key, StringComparer.Ordinal).ToArray();
+        return String.Join(":", d.identity, Fingerprint(db), Fingerprint(phone.library),
+                           Digest(Encoding.UTF8.GetBytes(Json.Serialize(files))));
+    }
+    static void CheckToken(string expected, string current)
+    {
+        if (expected == current) return;
+        var old = expected.Split(':');
+        var next = current.Split(':');
+        string change = old.Length != next.Length || old[0] != next[0] ? "連接的手機已變更" :
+                        old[1] != next[1] ? "電腦曲庫已變更" : "手機曲庫已變更";
+        throw new IOException(change + "，請重新比對");
     }
     void Exchange(Device d, Dictionary<string, string> m, Action<object> publish)
     {
@@ -337,15 +351,14 @@ partial class Player
         }
         var db = ReadDb();
         var mobile = Mobile(d);
+        var token = Token(d, db, mobile);
         MatchFiles(db, mobile);
-        var token = d.identity + Token(d, db, mobile);
         if (m["mode"] == "scan")
         {
             publish(new { exchange = new { token, pc = db, phone = mobile.library } });
             return;
         }
-        if (token != m["token"])
-            throw new IOException("裝置或曲庫已變更，請重新比對");
+        CheckToken(m["token"], token);
         var pc = new Snapshot { library = db };
         var incoming = Json.Deserialize<Selection>(m["incoming"]);
         var outgoing = Json.Deserialize<Selection>(m["outgoing"]);
@@ -368,9 +381,7 @@ partial class Player
             using (var verify = d.Reopen())
             {
                 var current = Mobile(verify);
-                MatchFiles(ReadDb(), current);
-                if (verify.identity + Token(verify, ReadDb(), current) != token)
-                    throw new IOException("傳輸中曲庫已變更，請重新比對");
+                CheckToken(token, Token(verify, ReadDb(), current));
                 var payload = Encoding.UTF8.GetBytes(Json.Serialize(mobile));
                 if (payload.Length > 16000000)
                     throw new IOException("手機索引過大");

@@ -56,6 +56,18 @@ function motion() {
   }
   if (!raf) raf = requestAnimationFrame(paint)
 }
+// Keep one full-size bitmap and ease the geometry, including during system bar changes.
+function songFrame(c, w, h, dt) {
+  const full = c.parentElement.matches('.immersed,.verseFull')
+  const scene = c.parentElement.querySelector('.scene')
+  const target = full
+    ? {x:w/2, y:h/2, size:Math.min(w*.77,h*.46), stretch:Math.min(1.55, Math.max(1,w/h))}
+    : {x:scene.offsetLeft + scene.offsetWidth*.5, y:scene.offsetTop + scene.offsetHeight*.48,
+       size:Math.min(scene.offsetWidth*.49, scene.offsetHeight*.85), stretch:1}
+  const frame = c.frame ||= target
+  for (const k in target) frame[k] += (target[k] - frame[k]) * (1 - Math.exp(-dt/105))
+  return frame
+}
 function paint(ms) {
   raf = 0
   if (!foreground || document.hidden || !visibleCanvas) return
@@ -82,7 +94,7 @@ function paint(ms) {
   g.setTransform(d, 0, 0, d, 0, 0)
   g.clearRect(0, 0, w, h)
   if (c.closest('.hero')) drawLibraryWave(g, w, h, dt, ms)
-  else drawImmersion(g, w, h, false, ms)
+  else drawImmersion(g, w, h, false, ms, songFrame(c,w,h,dt))
 }
 function focusMotion(on) {
   foreground = on

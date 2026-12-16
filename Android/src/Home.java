@@ -38,10 +38,10 @@ public class Home extends Activity {
     generation++;
     io.execute(() -> {
       boolean youtube = request.has("link");
+      Downloader downloader = youtube ? new Downloader(this, target, request) : null;
       String result = "已加入音樂庫";
       try {
         if (youtube) {
-          Downloader downloader = new Downloader(this, target, request);
           downloader.run();
           result = "下載完成，共 " + downloader.count + " 首";
         } else {
@@ -49,7 +49,8 @@ public class Home extends Activity {
           target.save();
         }
       } catch (Exception failure) {
-        result = "匯入未完成。" + failure.getMessage();
+        result = (youtube ? "下載失敗 · " + downloader.stage + " · " : "匯入未完成 · ") +
+          (failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage());
       }
       String note = result;
       runOnUiThread(() -> {
@@ -301,11 +302,24 @@ public class Home extends Activity {
     }
   };
 
+  boolean musicTree(Uri u) {
+    if (u == null || !android.provider.DocumentsContract.isTreeUri(u)) return false;
+    String id = android.provider.DocumentsContract.getTreeDocumentId(u);
+    return id.endsWith(":Music") || id.endsWith(":Music/LML");
+  }
+
   void reload() {
     if (saving || !loaded) return;
     String path = prefs.getString("tree", null);
     if (path == null) {
-      intro("請在內部儲存空間的 Music 下建立或選取 LML 資料夾。");
+      for (UriPermission grant : getContentResolver().getPersistedUriPermissions()) {
+        if (grant.isReadPermission() && grant.isWritePermission() && musicTree(grant.getUri())) {
+          prefs.edit().putString("tree", grant.getUri().toString()).apply();
+          reload();
+          return;
+        }
+      }
+      intro("請授權內部儲存空間的 Music，將自動沿用或建立 LML 曲庫。也可直接選擇 Music/LML。");
       return;
     }
     int token = ++generation;
@@ -415,8 +429,8 @@ public class Home extends Activity {
     Uri u = data.getData();
     if (req == 1) {
       try {
-        if (!android.provider.DocumentsContract.getTreeDocumentId(u).endsWith(":Music/LML")) {
-          message("請選擇 Music/LML");
+        if (!musicTree(u)) {
+          message("請選擇 Music 或 Music/LML");
           return;
         }
         getContentResolver().takePersistableUriPermission(u, data.getFlags() & 3);
@@ -493,7 +507,9 @@ public class Home extends Activity {
       return;
     }
     if (key.equals("choose")) {
-      startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(67), 1);
+      startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(67)
+        .putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+          android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Music")), 1);
       return;
     }
     if (key.equals("reload")) {

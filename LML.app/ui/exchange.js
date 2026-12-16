@@ -65,11 +65,25 @@ function openExchange({ pc, phone, token }) {
           ]
         }),
     )
+    items.forEach((x, index) => { x.index = index })
     const box = document.createElement('section')
     $('.panes').append(box)
     const selected = new Set(),
       queued = new Set()
     let category = 'tracks'
+    const included = new Set()
+    function refreshIncluded() {
+      included.clear()
+      for (const {k,t} of queued) {
+        if (k === 'albums') t.entries.forEach(e => included.add(e.trackId))
+        if (k === 'playlists') t.trackIds.forEach(id => included.add(id))
+      }
+      for (const x of items) if (covered(x)) {
+        selected.delete(x)
+        queued.delete(x)
+      }
+    }
+    const covered = x => x.k === 'tracks' && included.has(x.t.id)
     const side = {
       queued,
       selection: () =>
@@ -81,25 +95,26 @@ function openExchange({ pc, phone, token }) {
       list
         .map(
           (x) =>
-            '<button data-item="' +
-            items.indexOf(x) +
+            '<button ' + (covered(x) ? 'disabled ' : '') + 'data-item="' +
+            x.index +
             '" class="' +
             (selected.has(x) ? 'chosen' : '') +
             '"><span class="cut">' +
             esc(x.name) +
             '</span><small>' +
-            esc(x.conflict ? (x.old ? '內容不同' : '同名 · 保留兩份') : x.t.artist || groups[x.k]) +
+            esc(covered(x) ? '已在佇列' : x.conflict ? (x.old ? '內容不同' : '同名 · 保留兩份') : x.t.artist || groups[x.k]) +
             '</small>' +
-            icon(q ? 'x' : selected.has(x) ? 'check' : 'plus') +
+            icon(q ? 'x' : covered(x) || selected.has(x) ? 'check' : 'plus') +
             '</button>',
         )
         .join('')
     function render() {
+      refreshIncluded()
       const available = items.filter((x) => x.k === category && !queued.has(x))
       box.innerHTML =
         '<h3>' +
         (i ? '手機' : '電腦') +
-        '</h3><nav>' +
+        '<button class="chooseNew" title="跨分類選取所有新增項目">全選</button></h3><nav>' +
         Object.keys(groups)
           .map(
             (k) =>
@@ -128,7 +143,11 @@ function openExchange({ pc, phone, token }) {
     }
     box.onclick = (e) => {
       const b = e.target.closest('button')
-      if (!b) return
+      if (!b || b.disabled) return
+      if (b.classList.contains('chooseNew')) {
+        for (const x of items) if (!x.old && !queued.has(x) && !covered(x)) selected.add(x)
+        return render()
+      }
       const y = box.querySelector('.diff').scrollTop
       if (b.dataset.tab) {
         category = b.dataset.tab

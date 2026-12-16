@@ -32,7 +32,11 @@ function bindScrub(range, move, end) {
 const Lyrics = (() => {
   const mobile = typeof LML !== 'undefined'
   const track = () => (mobile ? tracks.get(current) : current)
-  const clock = () => (mobile ? position : audio.currentTime * 1000)
+  function clock() {
+    if (!mobile) return audio.currentTime * 1000
+    if (!running || dragging || !sampledAt) return position
+    return Math.min(duration || Infinity, position + Math.min(200, performance.now() - sampledAt))
+  }
   const length = () =>
     Math.round((track()?.seconds || 0) * 1000 || (mobile ? duration : audio.duration * 1000) || 1)
   const seekTo = (ms) => {
@@ -191,8 +195,16 @@ const Lyrics = (() => {
       txt.value = l.text || ''
       at.value = l.ms == null ? '' : stamp(l.ms)
       row.addEventListener('focusin', () => select(row))
-      row.onpointerdown = () => select(row)
-      row.onclick = () => select(row)
+      let pressed
+      row.onpointerdown = () => {
+        select(row)
+        pressed = audio.paused ? null : clock()
+      }
+      row.onclick = (e) => {
+        select(row)
+        if (e.target !== at && !audio.paused) at.value = stamp(pressed ?? clock())
+        pressed = null
+      }
       function erase(e) {
         if (e.isComposing || txt.selectionStart || txt.selectionEnd || box.children.length === 1) return
         e.preventDefault()

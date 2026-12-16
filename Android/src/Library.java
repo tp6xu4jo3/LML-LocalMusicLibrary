@@ -25,6 +25,16 @@ final class Library {
     resolver = ctx.getContentResolver();
     installed = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionCode;
     String id = DocumentsContract.getTreeDocumentId(tree);
+    if (id.endsWith(":Music")) {
+      list("", id);
+      Uri lml = docs.get("LML");
+      if (lml == null) lml = DocumentsContract.createDocument(
+        resolver, DocumentsContract.buildDocumentUriUsingTree(tree, id),
+        DocumentsContract.Document.MIME_TYPE_DIR, "LML");
+      if (lml == null) throw new IOException("無法建立 Music/LML");
+      id = DocumentsContract.getDocumentId(lml);
+      docs.clear();
+    }
     if (!id.endsWith(":Music/LML")) throw new IOException("請選擇內部儲存空間的 Music/LML");
     list("", id);
     for (String dir : new String[] { "State", "Audio", "Covers", "Updates" }) {
@@ -39,6 +49,13 @@ final class Library {
         docs.put(dir, folder);
       }
       list(dir + "/", DocumentsContract.getDocumentId(docs.get(dir)));
+    }
+    if (!docs.containsKey("Covers/.nomedia")) {
+      try {
+        write("Covers/.nomedia", new byte[0], "application/octet-stream");
+      } catch (Exception ignored) {
+        // Some document providers hide dot files or deny their creation.
+      }
     }
     root = latest("pc");
     JSONObject phone = latest("edit");

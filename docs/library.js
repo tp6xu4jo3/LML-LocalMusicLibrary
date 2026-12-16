@@ -510,11 +510,12 @@ function render() {
       lists.length +
       ' 個播放清單</p></div><div class="actions">' +
       playControls() +
+      btn('scan', 'refresh', '重新掃描音樂庫', 'round') +
       '</div></section>' +
-      heading('專輯', btn('scan', 'refresh', '重新掃描音樂庫', 'round')) +
+      heading('專輯', '<button data-a="allAlbums">全部</button>') +
       albumGrid(albums) +
       '<div class="artistBand">' +
-      heading('藝人') +
+      heading('藝人', '<button data-a="allArtists">全部</button>') +
       artistStrip() +
       '</div><div class="split"><div>' +
       heading('播放清單', btn('create', 'plus', '建立播放清單', 'round')) +
@@ -529,6 +530,11 @@ function render() {
       ' 首</small>' +
       icon('right') +
       '</button>'
+  } else if (route === 'allAlbums' || route === 'allArtists') {
+    const records = route === 'allAlbums'
+    shown = []
+    page.innerHTML = back() + '<br><br>' + heading(records ? '全部專輯' : '全部藝人') +
+      '<section class="catalog">' + (records ? albumGrid(albums) : artistStrip()) + '</section>'
   } else if (route === 'allSongs') {
     shown = songs.slice().reverse()
     page.innerHTML =

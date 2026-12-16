@@ -52,6 +52,8 @@ function action(a, i, anchor) {
       render()
       $('.soloFilter').focus({ preventScroll: true })
       break
+    case 'allAlbums':
+    case 'allArtists':
     case 'allSongs':
     case 'home':
     case 'album':
