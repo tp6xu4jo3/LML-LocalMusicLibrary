@@ -1,6 +1,12 @@
 name: iOS IPA
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        type: choice
+        description: Standard macOS build host
+        default: macos-26-intel
+        options: [macos-26-intel, macos-26, macos-15]
   push:
     branches: [main]
     paths: ['iOS/**', 'Storage/**', '.github/workflows/ios.yml', 'Android/ui/**', 'LML.app/ui/**']
@@ -8,7 +14,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
