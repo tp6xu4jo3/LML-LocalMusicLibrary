@@ -36,7 +36,7 @@ static class Setup
         Application.EnableVisualStyles();
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                    "Programs", "LML");
-        if (MessageBox.Show("安裝 LML 與示範專輯，並建立桌面捷徑？\n" + root + "\n請先關閉 LML。", "LML 2.0.1",
+        if (MessageBox.Show("安裝 LML 與示範專輯，並建立桌面捷徑？\n" + root + "\n請先關閉 LML。", "LML 2.1.0-beta.1",
                             MessageBoxButtons.OKCancel) != DialogResult.OK)
             return;
         try

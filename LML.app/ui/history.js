@@ -2,6 +2,16 @@
 // Desktop release notes, newest first. Android has a separate installation code.
 const releases = [
   [
+    '2.1.0',
+    '12-17',
+    '測試版 beta.1：同步與曲庫操作',
+    [
+      '改善同步差異比對、藝人合併、專輯改名與排序。',
+      '改善 Android 音源刪除、Opus 封裝與歌詞編輯。',
+      '測試版尚未完成資料庫遷移及 iOS，請使用備份曲庫。',
+    ],
+  ],
+  [
     '2.0.1',
     '12-16',
     '曲庫瀏覽與同步改善',

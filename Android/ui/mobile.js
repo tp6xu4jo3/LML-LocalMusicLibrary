@@ -838,7 +838,7 @@ document.onclick = (e) => {
     document.querySelector('.versionBadge')?.remove()
     const badge = document.createElement('small')
     badge.className = 'versionBadge'
-    badge.textContent = 'v2.0.1'
+    badge.textContent = 'v2.1.0-beta.1'
     document.body.append(badge)
     setTimeout(() => badge.remove(), 1000)
     return
