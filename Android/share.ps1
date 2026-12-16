@@ -4,6 +4,7 @@ $html=Get-Content "$desktop/index.html" -Raw
 $logo=[regex]::Match($html,'<div class="brand".*?</div>').Value
 if(!$logo){throw 'LML logo missing'}
 New-Item -ItemType Directory -Force $target | Out-Null
+Copy-Item "$PSScriptRoot/../Storage/catalog.sql" $target
 Copy-Item "$desktop/shared.js","$desktop/lyrics.js","$desktop/download.js" $target
 Copy-Item "$desktop/style.css" "$target/desktop.css"
 Copy-Item "$PSScriptRoot/ui/*" $target

@@ -13,6 +13,7 @@ final class Library {
 
   final ContentResolver resolver;
   final Uri tree;
+  final Catalog catalog;
   final Map<String, Uri> docs = new HashMap<>();
   final Map<String, JSONObject> tracks = new LinkedHashMap<>();
   final Map<String, String> covers = new HashMap<>();
@@ -59,21 +60,30 @@ final class Library {
         }
       }
     }
-    root = latest("pc");
-    JSONObject phone = latest("edit");
-    if (
-      phone != null &&
-      (root == null ||
-        phone.getJSONObject("library").optLong("modified") >
-        root.getJSONObject("library").optLong("modified"))
-    ) root = phone;
-    if (root == null) {
+    catalog = new Catalog(ctx, id);
+    base = latestName("pc");
+    edit = latestName("edit");
+    root = catalog.load(base,edit);
+    if(root == null) {
+      root = latest("pc");
+      JSONObject phone = latest("edit");
       if (
-        docs.keySet().stream().anyMatch(k -> k.startsWith("State/pc-") || k.startsWith("State/edit-"))
-      ) throw new IOException("曲庫索引不完整");
-      root = new JSONObject(
-        "{\"files\":{},\"library\":{\"version\":1,\"modified\":0,\"artistCovers\":{},\"tracks\":[],\"albums\":[],\"singles\":[],\"playlists\":[]}}"
-      );
+        phone != null &&
+        (root == null ||
+          phone.getJSONObject("library").optLong("modified") >
+          root.getJSONObject("library").optLong("modified"))
+      ) root = phone;
+      if (root == null) {
+        if (
+          docs.keySet().stream().anyMatch(k -> k.startsWith("State/pc-") || k.startsWith("State/edit-"))
+        ) throw new IOException("曲庫索引不完整");
+        root = new JSONObject(
+          "{\"files\":{},\"library\":{\"version\":1,\"modified\":0,\"artistCovers\":{},\"tracks\":[],\"albums\":[],\"singles\":[],\"playlists\":[]}}"
+        );
+      }
+      db = root.getJSONObject("library");
+      storeLyrics();
+      catalog.store(root,base,edit);
     }
     db = root.getJSONObject("library");
     rebuildTracks();
@@ -167,6 +177,14 @@ final class Library {
       }
       return out.toByteArray();
     }
+  }
+
+  String latestName(String kind) {
+    String newest=null;
+    String pattern="State/"+kind+"-[0-9]{13}-[a-f0-9]{64}[.]json";
+    for(String key:docs.keySet())
+      if(key.matches(pattern) && (newest==null || key.compareTo(newest)>0))newest=key;
+    return newest;
   }
 
   JSONObject latest(String kind) throws Exception {
@@ -267,8 +285,8 @@ final class Library {
     storeLyrics();
     String last = base, old = edit;
     list("State/", DocumentsContract.getDocumentId(docs.get("State")));
-    latest("pc");
-    latest("edit");
+    base=latestName("pc");
+    edit=latestName("edit");
     if (!Objects.equals(base, last) || !Objects.equals(edit, old)) throw new IOException(
       "資料已同步，請重新編輯"
     );
@@ -277,6 +295,7 @@ final class Library {
     byte[] b = root.toString().getBytes("UTF-8");
     edit = "State/edit-" + now + "-" + hash(b) + ".json";
     write(edit, b, "application/json");
+    catalog.store(root,base,edit);
     int kept = 0;
     for (String name : new TreeSet<>(docs.keySet()).descendingSet()) if (
       name.matches("State/edit-[0-9]{13}-[a-f0-9]{64}[.]json") && ++kept > 3

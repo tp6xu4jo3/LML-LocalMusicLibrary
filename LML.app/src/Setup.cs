@@ -13,7 +13,7 @@ static class Setup
     public static void Install(string root)
     {
         Directory.CreateDirectory(root);
-        bool demo = !File.Exists(Path.Combine(root, "Music", "library.json")) &&
+        bool demo = !File.Exists(Path.Combine(root, "Music", "library.sqlite")) && !File.Exists(Path.Combine(root, "Music", "library.json")) &&
                     !Directory.Exists(Path.Combine(root, "Music", "Audio"));
         using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("LML.zip")) using (
             var zip = new ZipArchive(stream, ZipArchiveMode.Read))

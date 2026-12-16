@@ -1,7 +1,27 @@
 import json
 import os
+import sys
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlparse
+
+
+@lru_cache
+def register_ios_runtime():
+    import lml_js
+    from yt_dlp.extractor.youtube.jsc._builtin.ejs import EJSBaseJCP
+    from yt_dlp.extractor.youtube.jsc.provider import register_provider
+    from yt_dlp.extractor.youtube.pot._provider import BuiltinIEContentProvider
+
+    @register_provider
+    class JavaScriptCoreJCP(EJSBaseJCP, BuiltinIEContentProvider):
+        PROVIDER_NAME = JS_RUNTIME_NAME = "javascriptcore"
+
+        def is_available(self):
+            return self._available
+
+        def _run_js_runtime(self, stdin, /):
+            return lml_js.evaluate("globalThis.console={log:x=>x};\n" + stdin)
 
 
 def run(folder):
@@ -33,6 +53,8 @@ def run(folder):
         import certifi
         os.environ["SSL_CERT_FILE"] = certifi.where()
         import yt_dlp
+        if sys.platform == "ios":
+            register_ios_runtime()
         link = request["link"]
         url = urlparse(link)
         if url.scheme != "https" or url.hostname not in {"music.youtube.com","www.youtube.com","youtube.com","m.youtube.com","youtu.be"}:

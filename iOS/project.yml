@@ -32,7 +32,7 @@ targets:
     settings:
       ENABLE_USER_SCRIPT_SANDBOXING: NO
       SWIFT_OBJC_BRIDGING_HEADER: PythonBridge.h
-      OTHER_LDFLAGS: "$(inherited) -lsqlite3"
+      OTHER_LDFLAGS: "$(inherited) -lsqlite3 -framework JavaScriptCore"
       LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
       PRODUCT_BUNDLE_IDENTIFIER: local.lml.player
       MARKETING_VERSION: 2.1.0

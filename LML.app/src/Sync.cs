@@ -138,10 +138,16 @@ partial class Player
     }
     static string Fingerprint(Library db)
     {
-        var covers = db.artistCovers.OrderBy(x => x.Key, StringComparer.Ordinal).ToArray();
-        return Digest(Encoding.UTF8.GetBytes(Json.Serialize(new {
-            db.version, db.tracks, db.albums, db.singles, db.playlists, covers
-        })));
+        // Reflection order can change after a GC. Hash a fixed, ordered tuple per row.
+        var rows = new object[] {
+            db.version,
+            db.tracks.Select(t=>new object[]{t.id,t.file,t.name,t.title,t.artist,t.hash,t.sourceHash,t.legacy,t.cover,t.lyrics,t.seconds,t.videos}),
+            db.albums.Select(a=>new object[]{a.id,a.title,a.artist,a.cover,a.year,a.entries.Select(e=>new object[]{e.trackId,e.number})}),
+            db.singles,
+            db.playlists.Select(p=>new object[]{p.id,p.title,p.art,p.coverAlbum,p.cover,p.trackIds}),
+            db.artistCovers.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new[]{x.Key,x.Value})
+        };
+        return Digest(Encoding.UTF8.GetBytes(Json.Serialize(rows)));
     }
     static Snapshot Mobile(Device d)
     {
@@ -346,7 +352,7 @@ partial class Player
     static string Token(Device d, Library db, Snapshot phone)
     {
         // Compare the active snapshot only. Rotating history and matching hashes are not edits.
-        var files = phone.files.OrderBy(x => x.Key, StringComparer.Ordinal).ToArray();
+        var files = phone.files.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x=>new[]{x.Key,x.Value}).ToArray();
         return String.Join(":", d.identity, Fingerprint(db), Fingerprint(phone.library),
                            Digest(Encoding.UTF8.GetBytes(Json.Serialize(files))));
     }

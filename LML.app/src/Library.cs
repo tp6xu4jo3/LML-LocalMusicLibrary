@@ -79,19 +79,23 @@ partial class Player
         if (ids.Count != db.tracks.Count || db.playlists.Any(l => l.trackIds.Any(x => !ids.Contains(x))) ||
             db.albums.Any(a => a.entries.Any(e => !ids.Contains(e.trackId))) ||
             db.singles.Any(x => !ids.Contains(x)))
-            throw new Exception("音樂庫的歌曲引用不完整，請檢查 library.json");
-    }
-    string IndexPath
-    {
-        get {
-            return Path.Combine(Music, "library.json");
-        }
+            throw new Exception("音樂庫的歌曲引用不完整，請檢查曲庫");
     }
     Library ReadDb()
     {
-        var db = Json.Deserialize<Library>(File.ReadAllText(IndexPath));
-        Validate(db);
-        return db;
+        using(var store=new Catalog()) {
+            var data=store.Read();
+            if(data!=null)return data;
+            var legacy=Path.Combine(Music,"library.json");
+            data=File.Exists(legacy)?Json.Deserialize<Library>(File.ReadAllText(legacy)):new Library();
+            Validate(data);
+            foreach(var t in data.tracks) {
+                t.lyrics=StoreLyric(t.lyrics);
+                if(LyricRef(t.lyrics))ReadLyric(t.lyrics);
+            }
+            store.Write(data,true);
+            return data;
+        }
     }
     static long NowMs()
     {
@@ -136,12 +140,7 @@ partial class Player
             db.modified = Math.Max(NowMs(), db.modified + 1);
         Validate(db);
         foreach (var track in db.tracks) track.lyrics = StoreLyric(track.lyrics);
-        string tmp = IndexPath + ".tmp";
-        File.WriteAllText(tmp, Json.Serialize(db));
-        if (File.Exists(IndexPath))
-            File.Replace(tmp, IndexPath, IndexPath + ".bak");
-        else
-            File.Move(tmp, IndexPath);
+        using(var store=new Catalog()) store.Write(db,false);
     }
     static string StreamHash(string f)
     {
@@ -172,8 +171,6 @@ partial class Player
     {
         lock (dbLock)
         {
-            if (!File.Exists(IndexPath))
-                WriteDb(new Library());
             var db = ReadDb();
             var known = new HashSet<string>(db.tracks.Select(t => t.file), StringComparer.OrdinalIgnoreCase);
             var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
