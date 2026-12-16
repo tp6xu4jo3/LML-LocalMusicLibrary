@@ -2081,3 +2081,12 @@ body.swapping::after {
 .catalog .artists button {width:100%}
 #exchange .chooseNew {float:right; color:var(--accent); font-size:14px}
 #exchange .diff button:disabled {opacity:.55;cursor:default}
+
+/* Lyrics editor follows the existing slim translucent scroll treatment. */
+.lineEditor article {
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff24 transparent;
+}
+.lineEditor article::-webkit-scrollbar { width: 6px; }
+.lineEditor article::-webkit-scrollbar-thumb { background: #ffffff24; border-radius: 8px; }
+.lineEditor article::-webkit-scrollbar-track { background: transparent; }

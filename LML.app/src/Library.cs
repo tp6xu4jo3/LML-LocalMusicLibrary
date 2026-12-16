@@ -292,11 +292,9 @@ partial class Player
                 if (name.Length == 0 || name.Length > 120)
                     throw new Exception("請確認藝人名稱");
                 if (name == artist) return;
-                if (db.tracks.Any(t => t.artist == name) || db.albums.Any(a => a.artist == name) ||
-                    db.artistCovers.ContainsKey(name))
-                    throw new Exception("已有同名藝人，請使用其他名稱");
+                // Artists are derived from names. Preserve the existing destination cover on merge.
                 string cover;
-                if (db.artistCovers.TryGetValue(artist, out cover))
+                if (!db.artistCovers.ContainsKey(name) && db.artistCovers.TryGetValue(artist, out cover))
                     db.artistCovers[name] = cover;
             }
             else if (mode == "artist" || mode == "sources")
@@ -332,7 +330,7 @@ partial class Player
         var original = Json.Serialize(db);
         if (artist != null) db.artistCovers.Remove(artist);
         Detach(db, ids);
-        WriteDb(db, artist != null);
+        WriteDb(db, true);
         try
         {
             foreach (var t in files)
@@ -353,7 +351,7 @@ partial class Player
             var restored = Json.Deserialize<Library>(original);
             if (removed.Count > 0)
                 Detach(restored, removed);
-            WriteDb(restored, artist != null && removed.Count > 0);
+            WriteDb(restored, removed.Count > 0);
             throw new IOException(
                 "刪除中斷，已回收 " + removed.Count + " / " + files.Count + " 份音源。" + e.Message, e);
         }

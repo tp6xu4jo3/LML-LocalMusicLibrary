@@ -1,6 +1,6 @@
 'use strict'
 const paths = {
-  lyrics: 'M4 5h16M4 10h12M4 15h7M4 20h5M18 19V9l4 2M18 19a3 2 0 1 1-6 0 3 2 0 1 1 6 0',
+  lyrics: 'M3 5h18M3 12h10M3 19h10M19 18v-7l3 2M19 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   pencil: 'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4',
   phone: 'M3 10a9 9 0 0 1 15-5l3 3m0-6v6h-6M21 14a9 9 0 0 1-15 5l-3-3m0 6v-6h6',
   check: 'M5.5 12.5l4.25 4.25L18.5 8',

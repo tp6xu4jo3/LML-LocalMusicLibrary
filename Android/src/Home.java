@@ -379,6 +379,10 @@ public class Home extends Activity {
   }
 
   void change(Change fn) {
+    change(fn, null);
+  }
+
+  void change(Change fn, Change afterSave) {
     if (saving) return;
     saving = true;
     generation++;
@@ -389,6 +393,7 @@ public class Home extends Activity {
       try {
         fn.apply();
         lib.save();
+        if (afterSave != null) afterSave.apply();
       } catch (Exception e) {
         error = "未能儲存。" + e.getMessage();
       }
@@ -564,6 +569,12 @@ public class Home extends Activity {
         break;
       case "preset":
         change(() -> preset(data));
+        break;
+      case "deleteRecords":
+        // Commit the index before deleting files. Never delete a path still referenced by another track.
+        Library deleting = library;
+        ArrayList<String> removedPaths = new ArrayList<>();
+        change(() -> deleting.detachRecords(data, removedPaths), () -> deleting.deleteUnreferenced(removedPaths));
         break;
       case "save":
         change(() -> {

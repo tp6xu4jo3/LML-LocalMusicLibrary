@@ -771,7 +771,7 @@ function toast(s) {
 function options(ids, inQueue = false) {
   const items = [
     ['加入播放清單', () => addSongs(ids)],
-    ['從曲庫移除', () => removeRecords(ids)],
+    ['刪除音源', () => removeRecords(ids)],
   ]
   if (ids.length > 1)
     items.push([
@@ -1124,7 +1124,7 @@ function renameSong(id) {
 function changeArtist(name, next) {
   const key = next || '未指定藝人'
   for (const record of [...db.tracks, ...db.albums]) if (record.artist === name) record.artist = key
-  if (next && db.artistCovers[name]) db.artistCovers[next] = db.artistCovers[name]
+  if (next && !db.artistCovers[next] && db.artistCovers[name]) db.artistCovers[next] = db.artistCovers[name]
   if (name !== key) delete db.artistCovers[name]
   go('home')
   updateNames()
@@ -1146,20 +1146,23 @@ function removeArtist(name) {
   ])
 }
 function removeRecords(ids, albums = []) {
-  menu('確認從曲庫移除？', [
+  menu(ids.length ? '確認永久刪除音源及所有歌曲引用？' : '確認移除專輯（保留音源）？', [
     [
-      '確認移除',
+      ids.length ? '確認刪除音源' : '確認移除專輯',
       () => {
         db.tracks = db.tracks.filter((t) => !ids.includes(t.id))
         db.albums = db.albums.filter((a) => !albums.includes(a.id))
         db.singles = db.singles.filter((id) => !ids.includes(id))
         for (const a of db.albums) a.entries = a.entries.filter((e) => !ids.includes(e.trackId))
-        for (const l of db.playlists) l.trackIds = l.trackIds.filter((id) => !ids.includes(id))
+        for (const l of db.playlists) {
+          l.trackIds = l.trackIds.filter((id) => !ids.includes(id))
+          if (albums.includes(l.coverAlbum)) l.coverAlbum = null
+        }
         for (const t of db.tracks)
           if (!db.singles.includes(t.id) && !db.albums.some((a) => a.entries.some((e) => e.trackId === t.id)))
             db.singles.push(t.id)
         go('home')
-        send('save', db)
+        send('deleteRecords', { tracks: db.tracks, albums: db.albums, singles: db.singles, playlists: db.playlists, ids })
       },
     ],
   ])

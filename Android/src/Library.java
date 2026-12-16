@@ -50,11 +50,13 @@ final class Library {
       }
       list(dir + "/", DocumentsContract.getDocumentId(docs.get(dir)));
     }
-    if (!docs.containsKey("Covers/.nomedia")) {
-      try {
-        write("Covers/.nomedia", new byte[0], "application/octet-stream");
-      } catch (Exception ignored) {
-        // Some document providers hide dot files or deny their creation.
+    for (String dir : new String[] { "Audio", "Covers" }) {
+      if (!docs.containsKey(dir + "/.nomedia")) {
+        try {
+          write(dir + "/.nomedia", new byte[0], "application/octet-stream");
+        } catch (Exception ignored) {
+          // Some document providers hide dot files or deny their creation.
+        }
       }
     }
     root = latest("pc");
@@ -195,6 +197,46 @@ final class Library {
     }
     if (!Arrays.equals(data, read(target))) throw new IOException("手機寫入驗證失敗");
     docs.put(path, target);
+  }
+
+  void detachRecords(JSONObject data, List<String> removedPaths) throws Exception {
+    JSONArray ids = data.getJSONArray("ids");
+    Set<String> removed = new HashSet<>();
+    for (int i = 0; i < ids.length(); i++) {
+      String id = ids.getString(i);
+      if (!tracks.containsKey(id)) throw new IOException("歌曲已變更，請重新整理");
+      removed.add(id);
+    }
+    JSONArray next = data.getJSONArray("tracks");
+    Set<String> remaining = new HashSet<>();
+    for (int i = 0; i < next.length(); i++) remaining.add(next.getJSONObject(i).getString("id"));
+    Set<String> expected = new HashSet<>(tracks.keySet());
+    expected.removeAll(removed);
+    if (!remaining.equals(expected)) throw new IOException("歌曲已變更，請重新整理");
+    JSONObject files = root.getJSONObject("files");
+    for (String id : removed) {
+      String path = files.optString(id);
+      if (path.matches("Audio/[a-f0-9]{64}[.][a-z0-9]+") && !removedPaths.contains(path)) removedPaths.add(path);
+      files.remove(id);
+    }
+    for (String name : new String[] { "playlists", "albums", "tracks", "singles" }) db.put(name, data.get(name));
+  }
+
+  void deleteUnreferenced(List<String> paths) throws Exception {
+    JSONObject files = root.getJSONObject("files");
+    Set<String> referenced = new HashSet<>();
+    for (Iterator<String> it = files.keys(); it.hasNext();) referenced.add(files.getString(it.next()));
+    List<String> failed = new ArrayList<>();
+    for (String path : paths) {
+      if (referenced.contains(path)) continue;
+      Uri uri = docs.get(path);
+      if (uri == null) continue;
+      try {
+        if (!DocumentsContract.deleteDocument(resolver, uri)) throw new IOException("刪除失敗");
+        docs.remove(path);
+      } catch (Exception e) { failed.add(path); }
+    }
+    if (!failed.isEmpty()) throw new IOException("曲庫已更新，但 " + failed.size() + " 個音檔未能刪除，請檢查 Music/LML/Audio");
   }
 
   void save() throws Exception {

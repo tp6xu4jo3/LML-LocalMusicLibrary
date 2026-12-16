@@ -217,6 +217,26 @@ const Lyrics = (() => {
         target.focus()
         target.setSelectionRange(pos, pos)
       }
+      txt.addEventListener('paste', (e) => {
+        const text = e.clipboardData?.getData('text/plain')
+        if (text == null || !/[\r\n]/.test(text)) return
+        e.preventDefault()
+        const lines = text.replace(/\r\n?/g, '\n').split('\n')
+        const prefix = txt.value.slice(0, txt.selectionStart)
+        const suffix = txt.value.slice(txt.selectionEnd)
+        txt.value = prefix + lines.shift()
+        let last = row
+        for (let i = 0; i < lines.length; i++) {
+          add({ text: lines[i] + (i === lines.length - 1 ? suffix : '') })
+          const next = box.lastChild
+          last.after(next)
+          last = next
+        }
+        const input = last.lastChild
+        input.focus()
+        const end = input.value.length - suffix.length
+        input.setSelectionRange(end, end)
+      })
       txt.onbeforeinput = (e) => {
         if (e.inputType === 'deleteContentBackward') erase(e)
       }

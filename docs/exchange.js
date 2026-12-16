@@ -1,4 +1,11 @@
 'use strict'
+// Compare logical fields, not serializer-specific property order or empty defaults.
+function syncValue(t, attr) {
+  if (attr === 'entries') return (t.entries || []).map(e => ({ trackId: e.trackId, number: Number(e.number) }))
+  if (attr === 'trackIds') return t.trackIds || []
+  if (attr === 'year' || attr === 'art') return Number(t[attr] || 0)
+  return t[attr] == null || t[attr] === '' ? null : t[attr]
+}
 function openExchange({ pc, phone, token }) {
   const groups = { tracks: '歌曲', albums: '專輯', playlists: '播放清單' }
   dialog(
@@ -10,13 +17,13 @@ function openExchange({ pc, phone, token }) {
     const other = i ? pc : phone
     const byId = new Map(other.tracks.map((t) => [t.id, t]))
     const byHash = new Map(other.tracks.filter((t) => t.hash).map((t) => [t.hash, t]))
-    const match = (t) => byId.get(t.id) || byHash.get(t.hash)
+    const match = (t) => byId.get(t.id) || (t.hash ? byHash.get(t.hash) : undefined)
     const keys = new Map(db.tracks.map((t) => [t.id, match(t)?.id || t.id]))
     const canonical = (t, attr) => {
       if (attr === 'entries')
-        return t.entries.map((e) => ({ ...e, trackId: keys.get(e.trackId) || e.trackId }))
+        return t.entries.map((e) => ({ trackId: keys.get(e.trackId) || e.trackId, number: Number(e.number) }))
       if (attr === 'trackIds') return t.trackIds.map((id) => keys.get(id) || id)
-      return t[attr] ?? null
+      return syncValue(t, attr)
     }
     const lyricChanges = new Set(
       db.tracks
@@ -42,7 +49,7 @@ function openExchange({ pc, phone, token }) {
             !old &&
             k !== 'tracks' &&
             other[k].some((x) =>
-              attrs.every((a) => JSON.stringify(canonical(t, a)) === JSON.stringify(x[a] ?? null)),
+              attrs.every((a) => JSON.stringify(canonical(t, a)) === JSON.stringify(syncValue(x, a))),
             )
           )
             return []
@@ -50,8 +57,8 @@ function openExchange({ pc, phone, token }) {
             old &&
             !(k === 'albums' && t.entries.some((e) => lyricChanges.has(e.trackId))) &&
             !(k === 'playlists' && t.trackIds.some((id) => lyricChanges.has(id))) &&
-            attrs.every((a) => JSON.stringify(canonical(t, a)) === JSON.stringify(old[a] ?? null)) &&
-            (k !== 'tracks' || db.artistCovers[t.artist] === other.artistCovers[t.artist])
+            attrs.every((a) => JSON.stringify(canonical(t, a)) === JSON.stringify(syncValue(old, a))) &&
+            (k !== 'tracks' || (db.artistCovers?.[t.artist] || null) === (other.artistCovers?.[t.artist] || null))
           )
             return []
           return [
@@ -83,7 +90,7 @@ function openExchange({ pc, phone, token }) {
         queued.delete(x)
       }
     }
-    const covered = x => x.k === 'tracks' && included.has(x.t.id)
+    const covered = x => x.k === 'tracks' && !x.old && included.has(x.t.id)
     const side = {
       queued,
       selection: () =>

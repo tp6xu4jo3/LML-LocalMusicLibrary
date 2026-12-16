@@ -260,8 +260,14 @@ partial class Player
             existing.artist = t.artist;
             existing.lyrics = t.lyrics;
             existing.cover = cover(t.cover);
-            if (!String.IsNullOrEmpty(t.artist) && src.artistCovers.ContainsKey(t.artist))
-                dest.artistCovers[t.artist] = cover(src.artistCovers[t.artist]);
+            if (!String.IsNullOrEmpty(t.artist))
+            {
+                string artistCover;
+                if (src.artistCovers.TryGetValue(t.artist, out artistCover) && !String.IsNullOrEmpty(artistCover))
+                    dest.artistCovers[t.artist] = cover(artistCover);
+                else if (selection.tracks.Contains(original))
+                    dest.artistCovers.Remove(t.artist);
+            }
         }
         foreach (var a in albums)
         {
