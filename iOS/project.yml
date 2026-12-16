@@ -40,4 +40,4 @@ targets:
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         CFBundleShortVersionString: '2.1.0'
-        CFBundleVersion: '10'
+        CFBundleVersion: '11'

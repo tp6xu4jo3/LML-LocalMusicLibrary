@@ -18,6 +18,6 @@ ditto build/Build/Products/Release-iphoneos/LML.app Payload/LML.app
 test -f Payload/LML.app/python/lib/python3.13/yt_dlp/__init__.py
 test -f Payload/LML.app/Frameworks/Python.framework/Python
 test -f Payload/LML.app/Web/catalog.sql
-test -f Payload/LML.app/Frameworks/_ssl.framework/_ssl
+test -f Payload/LML.app/Frameworks/_ssl.framework/_ssl || { find Payload/LML.app -iname "*ssl*"; exit 1; }
 plutil -lint Payload/LML.app/Info.plist
 ditto -c -k --keepParent Payload LML.ipa
