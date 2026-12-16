@@ -13,7 +13,8 @@ const label = (a, s, c = '', v = '') =>
   '<button data-a="' + a + '" data-v="' + esc(v) + '" class="' + c + '">' + s + '</button>'
 const head = (s, action = '') => '<div class="heading"><h2>' + esc(s) + '</h2>' + action + '</div>'
 const image = (name, fallback = 4) =>
-  /^[a-f0-9]{64}\.jpg$/.test(name) ? 'Covers/' + name : design(fallback % 6)
+  LML.cover?.(name) || (
+  /^[a-f0-9]{64}\.jpg$/.test(name) ? 'Covers/' + name : design(fallback % 6))
 const img = (url) => '<img loading="lazy" alt="" src="' + url + '">'
 const group = (key, id) => db[key].find((o) => o.id === id)
 const members = (o) => (o.trackIds || o.entries.map((e) => e.trackId)).filter((id) => tracks.has(id))
@@ -59,7 +60,8 @@ function demoProgress(percent, error = '') {
   }
   const bar=splash.querySelector('progress')
   if(percent<0){bar.removeAttribute('value')}else bar.value=percent
-  splash.querySelector('p').textContent=error || '正在準備試聽音樂'
+  splash.querySelector('p').textContent=error || ''
+  splash.querySelector('p').hidden=!error
   if(error){
     const close=document.createElement('button');close.textContent='返回音樂庫';close.onclick=()=>splash.remove();splash.append(close)
   } else if(percent===100)splash.remove()
@@ -535,7 +537,7 @@ function show(name, body, fn) {
 }
 modal.onclose = motion
 function menu(name, items) {
-  show(name, items.map(([s], i) => label('option', esc(s), 'choice', i)).join(''), (i) => {
+  show(name, actionMenu(items.map(([name],i)=>({name,i})),({name,i},style)=>label('option',esc(name),style,i)), (i) => {
     modal.close()
     items[i][1]()
   })
@@ -879,7 +881,7 @@ document.onclick = (e) => {
     document.querySelector('.versionBadge')?.remove()
     const badge = document.createElement('small')
     badge.className = 'versionBadge'
-    badge.textContent = 'v2.1.0-beta.1'
+    badge.textContent = 'v2.1.0'
     document.body.append(badge)
     setTimeout(() => badge.remove(), 1000)
     return
@@ -908,7 +910,8 @@ document.onclick = (e) => {
     case 'art':
       break
     case 'download':
-      downloads()
+      if(LML.importAudio) LML.importAudio()
+      else downloads()
       break
     case 'fetch':
       submitDownload()
@@ -1018,8 +1021,11 @@ function finishDrag(cancel = false) {
   blockClick = performance.now() + 350
   if (!cancel && d.row.isConnected && d.from !== Array.from(d.parent.children).indexOf(d.row)) {
     const ids = Array.from(d.parent.children, (r) => r.dataset.v)
-    if (d.lists) {
-      db.playlists = ids.map((id) => group('playlists', id))
+    if (d.row.classList.contains('album')) {
+      db.albums=orderedCards(d,db.albums,'albums',id=>group('albums',id)).reverse()
+      save('albums')
+    } else if (d.lists) {
+      db.playlists = orderedCards(d,db.playlists,'playlists',id=>group('playlists',id))
       save('playlists')
     } else if (route === 'albums') {
       const album = group('albums', subject)
@@ -1042,14 +1048,14 @@ main.addEventListener(
   (e) => {
     if (drag) finishDrag(true)
     if (homePins.active() || choosing || modal.open || e.touches.length !== 1 || e.target.closest('.artistLink,.dots')) return
-    const row = e.target.closest('.sortTracks>.row,.sortLists>.list')
+    const row = e.target.closest(sortableRows)
     if (!row) return
     const t = e.touches[0],
       parent = row.parentElement
     const d = (drag = {
       row,
       parent,
-      lists: parent.classList.contains('sortLists'),
+      lists: parent.matches('.sortLists,.homeLists'),
       from: Array.from(parent.children).indexOf(row),
       x: t.clientX,
       y: t.clientY,
@@ -1057,6 +1063,7 @@ main.addEventListener(
     d.timer = setTimeout(() => {
       if (!row.isConnected || d !== drag) return
       const rect = row.getBoundingClientRect()
+      d.left=d.x-rect.left
       d.offset = d.y - rect.top
       d.ghost = row.cloneNode(true)
       d.ghost.classList.add('ghost')
@@ -1065,16 +1072,7 @@ main.addEventListener(
       row.classList.add('grabbing')
       function reposition() {
         if (d !== drag) return
-        const bounds = main.getBoundingClientRect()
-        if (d.y < bounds.top + 48) main.scrollTop -= 7
-        else if (d.y > bounds.bottom - 48) main.scrollTop += 7
-        d.ghost.style.top = d.y - d.offset + 'px'
-        const before =
-          Array.from(parent.children).find((el) => {
-            const b = el.getBoundingClientRect()
-            return el !== row && b.top + b.height / 2 > d.y
-          }) || null
-        if (row.nextElementSibling !== before) parent.insertBefore(row, before)
+        moveSortingItem(d,main)
       }
       d.reposition = reposition
       function move() {
@@ -1097,6 +1095,7 @@ main.addEventListener(
       return
     }
     if (e.cancelable) e.preventDefault()
+    drag.x = t.clientX
     drag.y = t.clientY
     drag.reposition()
   },

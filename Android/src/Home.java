@@ -114,6 +114,7 @@ public class Home extends Activity {
     setContentView(container);
     WebSettings s = web.getSettings();
     s.setJavaScriptEnabled(true);
+    s.setDomStorageEnabled(true);
     s.setAllowFileAccess(false);
     s.setAllowContentAccess(false);
     s.setBlockNetworkLoads(true);
@@ -552,6 +553,19 @@ public class Home extends Activity {
         startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
           .setType("text/plain").putExtra(Intent.EXTRA_TITLE, data.optString("name", "lyrics.lrc").replaceAll("[/\\\\]", "_")), 3);
         break;
+      case "readLyrics": {
+        final String lyricKey = data.getString("key");
+        Library source = library;
+        io.execute(() -> {
+          try {
+            String text = source.readLyrics(lyricKey);
+            runOnUiThread(() -> js("Lyrics.loaded(" + JSONObject.quote(lyricKey) + "," + JSONObject.quote(text) + ")"));
+          } catch (Exception failure) {
+            runOnUiThread(() -> message("無法讀取歌詞"));
+          }
+        });
+        break;
+      }
       case "lyrics":
         change(() -> library.tracks.get(data.getString("id")).put("lyrics", data.getString("value")));
         break;

@@ -10,6 +10,7 @@ function syncPhone(mode, params = {}) {
 // Close dialogs only through their explicit controls, including during sync.
 modal.addEventListener('cancel', (e) => e.preventDefault())
 function onHostMessage({ data: d }) {
+  if (d.lyricKey) return Lyrics.loaded(d.lyricKey,d.lyricText)
   if (d.miniMinimized) {
     hideMiniControls()
     return
@@ -39,7 +40,6 @@ function onHostMessage({ data: d }) {
     return
   }
   if (typeof d.mini === 'boolean') {
-    closeMenu()
     document.activeElement?.blur()
     hideMiniControls()
     mini.hidden = !d.mini
@@ -120,7 +120,7 @@ function onHostMessage({ data: d }) {
   if(bar){
     bar.hidden=!busy && !d.done && !d.failure
     if(d.done && !d.failure)bar.value=100
-    else if(d.total>0)bar.value=Math.min(99,100*Math.max(0,d.position-1)/d.total)
+    else if(d.total>1)bar.value=Math.min(99,100*Math.max(0,d.position-1)/d.total)
     else bar.removeAttribute('value')
   }
   $('.get').classList.toggle('active', busy)

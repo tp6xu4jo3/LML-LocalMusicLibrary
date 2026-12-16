@@ -1,0 +1,166 @@
+import UIKit
+import AVFoundation
+import WebKit
+import UniformTypeIdentifiers
+import MediaPlayer
+
+@main
+final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, UIDocumentPickerDelegate, AVAudioPlayerDelegate {
+    typealias Record = [String: Any]
+    var window: UIWindow?
+    private var view: WKWebView!
+    private var player: AVAudioPlayer?
+    private var order = [String](), original = [String]()
+    private var current = "", random = false, loop = 0
+    private let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    private var index: URL { root.appendingPathComponent("library.json") }
+    private var db: Record = ["tracks": [Record](), "albums": [Record](), "playlists": [Record](), "singles": [String](), "artistCovers": [String:String]()]
+    private var tracks: [Record] { db["tracks"] as? [Record] ?? [] }
+    private var ready = false
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(self, name: "player")
+        view = WKWebView(frame: .zero, configuration: config)
+        view.navigationDelegate = self
+        let host = UIViewController()
+        host.view.backgroundColor = .black
+        host.view.addSubview(view)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        let safe = host.view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([view.topAnchor.constraint(equalTo: safe.topAnchor),view.bottomAnchor.constraint(equalTo: safe.bottomAnchor),view.leftAnchor.constraint(equalTo: safe.leftAnchor),view.rightAnchor.constraint(equalTo: safe.rightAnchor)])
+        window = UIWindow(frame: UIScreen.main.bounds)
+        window?.rootViewController = host
+        window?.makeKeyAndVisible()
+        let page = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Web")!
+        view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.status() }
+        let controls = MPRemoteCommandCenter.shared()
+        controls.playCommand.addTarget { _ in self.player?.play(); return .success }
+        controls.pauseCommand.addTarget { _ in self.player?.pause(); return .success }
+        controls.nextTrackCommand.addTarget { _ in self.step(1); return .success }
+        controls.previousTrackCommand.addTarget { _ in self.step(-1); return .success }
+        return true
+    }
+    func call(_ function: String, _ args: [Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: args) else { return }
+        view.evaluateJavaScript(function + "(..." + String(decoding:data,as:UTF8.self) + ")")
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        do {
+            if FileManager.default.fileExists(atPath:index.path) {
+                guard let saved = try JSONSerialization.jsonObject(with:Data(contentsOf:index)) as? Record,
+                      saved["tracks"] is [Record] else { throw CocoaError(.fileReadCorruptFile) }
+                db = saved
+            }
+            ready = true
+            call("LML.update",[db])
+        } catch { call("toast",["無法讀取曲庫"]) }
+    }
+    private func save(_ next: Record) throws {
+        try JSONSerialization.data(withJSONObject:next).write(to:index,options:.atomic)
+        db = next
+        call("LML.update",[db])
+    }
+    private func status() {
+        guard let p = player, ready, UIApplication.shared.applicationState == .active else { return }
+        call("statusUpdate",[current,p.isPlaying,p.currentTime*1000,p.duration*1000,random,loop])
+    }
+    private func start(_ id: String) {
+        guard let track=tracks.first(where:{$0["id"] as? String == id}), UUID(uuidString:id) != nil else { return }
+        do {
+            let audio=try AVAudioPlayer(contentsOf:root.appendingPathComponent(id))
+            try AVAudioSession.sharedInstance().setActive(true)
+            player=audio
+            current=id
+            audio.delegate=self
+            audio.play()
+            MPNowPlayingInfoCenter.default().nowPlayingInfo=[MPMediaItemPropertyTitle:track["title"] as? String ?? "",MPMediaItemPropertyPlaybackDuration:audio.duration]
+            status()
+        } catch {call("toast",["此音檔無法播放"])}
+    }
+    private func step(_ n:Int) {
+        guard let i=order.firstIndex(of:current) else {return}
+        start(order[(i+n+order.count)%order.count])
+    }
+    func audioPlayerDidFinishPlaying(_ player:AVAudioPlayer, successfully flag:Bool) {
+        if loop==2 {start(current)}
+        else if loop==1 || current != order.last {step(1)}
+    }
+    func documentPicker(_ controller:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]) {
+        for file in urls {
+            let id=UUID().uuidString, output=root.appendingPathComponent(id)
+            do {
+                let audio=try AVAudioPlayer(contentsOf:file)
+                try FileManager.default.copyItem(at:file,to:output)
+                var next=db
+                let item:Record=["id":id,"title":file.deletingPathExtension().lastPathComponent,"artist":"本機音樂","seconds":audio.duration]
+                next["tracks"]=tracks+[item]
+                next["singles"]=(db["singles"] as? [String] ?? [])+[id]
+                try save(next)
+            } catch {try? FileManager.default.removeItem(at:output);call("toast",["音檔匯入失敗"])}
+        }
+    }
+    func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage) {
+        guard ready, message.frameInfo.isMainFrame, message.frameInfo.request.url?.isFileURL == true,
+              let m=message.body as? Record,let action=m["action"] as? String else {return}
+        let id=m["id"] as? String ?? ""
+        var next=db
+        do {
+            switch action {
+            case "import":
+                let picker=UIDocumentPickerViewController(forOpeningContentTypes:[.audio],asCopy:true)
+                picker.delegate=self
+                picker.allowsMultipleSelection=true
+                window?.rootViewController?.present(picker,animated:true)
+            case "play":
+                original=m["ids"] as? [String] ?? []
+                random=m["shuffle"] as? Bool ?? false
+                loop=m["repeat"] as? Int ?? 0
+                order=m["order"] as? [String] ?? (random ? original.shuffled() : original)
+                if order.isEmpty {order=original}
+                start(id)
+                if let ms=m["offset"] as? Double {player?.currentTime=ms/1000}
+                if m["paused"] as? Bool == true {player?.pause()}
+            case "queue":call("showQueue",[order.isEmpty ? NSNull() as Any : order as Any])
+            case "jump":start(id)
+            case "next":step(1)
+            case "prev":step(-1)
+            case "toggle":if player?.isPlaying == true {player?.pause()} else {player?.play()}
+            case "seek":player?.currentTime=(m["ms"] as? Double ?? 0)/1000
+            case "repeat":loop=(loop+1)%3
+            case "shuffle":random.toggle();order=random ? original.shuffled() : original
+            case "save","deleteRecords":
+                for k in ["tracks","albums","singles","playlists","artistCovers"] where m[k] != nil {next[k]=m[k]}
+                let before=tracks
+                try save(next)
+                if action=="deleteRecords" {
+                    for key in m["ids"] as? [String] ?? [] where UUID(uuidString:key) != nil && before.contains(where:{$0["id"] as? String == key}) && !tracks.contains(where:{$0["id"] as? String == key}) {
+                        if current==key {player=nil}
+                        order.removeAll{$0==key}
+                        original.removeAll{$0==key}
+                        try FileManager.default.removeItem(at:root.appendingPathComponent(key))
+                    }
+                }
+            case "lyrics","preset":
+                let type=m["type"] as? String ?? "tracks"
+                let cover="data:image/jpeg;base64,"+(m["jpeg"] as? String ?? "")
+                if type=="artist" {
+                    var covers=db["artistCovers"] as? [String:String] ?? [:]
+                    covers[id]=cover
+                    next["artistCovers"]=covers
+                } else if var records=db[type] as? [Record],let i=records.firstIndex(where:{$0["id"] as? String == id}) {
+                    if action=="lyrics" {records[i]["lyrics"]=m["value"]} else {records[i]["cover"]=cover}
+                    next[type]=records
+                }
+                try save(next)
+            case "exportLyrics":
+                let url=FileManager.default.temporaryDirectory.appendingPathComponent("Lyrics.lrc")
+                try (m["value"] as? String ?? "").write(to:url,atomically:true,encoding:.utf8)
+                window?.rootViewController?.present(UIDocumentPickerViewController(forExporting:[url]),animated:true)
+            default:break
+            }
+        } catch {call("toast",["操作未完成，請檢查儲存空間"]);call("LML.update",[db])}
+    }
+}

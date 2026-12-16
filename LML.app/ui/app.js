@@ -109,6 +109,6 @@ function overlayScroll(box, content = box) {
 }
 overlayScroll($('main'), page)
 overlayScroll(modal)
-overlayScroll(flyout)
+
 requestAnimationFrame(animate)
 send('scan')

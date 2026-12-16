@@ -65,11 +65,24 @@ const Lyrics = (() => {
     active = true
     render()
   }
+  let cachedKey, cachedText
+  function loaded(key, text) {
+    if (!active || track()?.lyrics !== key) return
+    cachedKey = key
+    cachedText = text
+    stage.querySelector('.verses')?.remove()
+    render()
+  }
   function render() {
     if (!active || !track()) return
     shownId = id()
     try {
-      lines = JSON.parse(track().lyrics || '[]')
+      const value=track().lyrics || '[]'
+      if(value.startsWith('sha256:') && cachedKey!==value){
+        send('readLyrics',{key:value})
+        return
+      }
+      lines = JSON.parse(value===cachedKey ? cachedText : value)
     } catch {
       lines = []
     }
@@ -304,7 +317,7 @@ const Lyrics = (() => {
     help.onclick=()=>{
       const panel=document.createElement('dialog')
       panel.innerHTML='<h2>歌詞編輯教學</h2><p>貼上多行文字或匯入 TXT / LRC。點碼表或時間欄記錄播放時間，文字欄只編輯文字。拖曳進度條可定位。-.25 讓所有已設定時間提前 0.25 秒（最低為 0）。Ctrl+Z 復原。儲存前需確認時間依序增加，或全部留空。</p><button class="pill">關閉</button>'
-      root.append(panel);panel.querySelector('button').onclick=()=>{panel.close();panel.remove()};panel.showModal()
+      panel.oncancel=e=>e.preventDefault();root.append(panel);panel.querySelector('button').onclick=()=>{panel.close();panel.remove()};panel.showModal()
     }
     offset.onclick=()=>{ remember();for(const row of box.children){const at=row.children[1],v=parseTime(at.value);if(v!=null)at.value=stamp(Math.max(0,v-250))} }
     clear.onclick = () => {
@@ -391,7 +404,7 @@ const Lyrics = (() => {
     if ((edit || active) && !document.hidden) tick()
   }, 120)
   return {
-    toggle,
+    toggle,loaded,
     back() {
       if (edit) {
         edit.done()

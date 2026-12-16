@@ -77,7 +77,9 @@ function openExchange({ pc, phone, token }) {
     const selected = new Set()
     let category = 'tracks'
     const dependencies = () => new Set([...selected].flatMap(x => x.k === 'albums' ? x.t.entries.map(e=>e.trackId) : x.k === 'playlists' ? x.t.trackIds : []))
-    const covered = x => x.k === 'tracks' && !x.old && dependencies().has(x.t.id)
+    let included = new Set()
+    const source = new Map(db.tracks.map(t=>[t.id,t]))
+    const covered = x => x.k === 'tracks' && !x.old && included.has(x.t.id)
     const fields = {title:'名稱',artist:'藝人',cover:'封面',lyrics:'歌詞',entries:'專輯曲目／順序',trackIds:'播放清單曲目／順序',year:'年份',art:'封面樣式',coverAlbum:'封面來源'}
     const changeLabels = x => {
       if(!x.old) return x.conflict ? '同名項目，保留兩份' : '新增'
@@ -87,12 +89,13 @@ function openExchange({ pc, phone, token }) {
     }
     const selection = () => Object.fromEntries(Object.keys(groups).map(k=>[k,[...selected].filter(x=>x.k===k&&!covered(x)).map(x=>x.t.id)]))
     const stats = () => {
-      const ids=new Set([...dependencies(),...selection().tracks])
-      const missing=[...ids].map(id=>db.tracks.find(t=>t.id===id)).filter(t=>t&&!match(t))
+      const ids=new Set([...included,...selection().tracks])
+      const missing=[...ids].map(id=>source.get(id)).filter(t=>t&&!match(t))
       return {audio:missing.length,records:Object.values(selection()).flat().length}
     }
     const side={selected,selection,stats,render}
     function render() {
+      included=dependencies()
       const visible=items.filter(x=>x.k===category)
       const y=box.querySelector('.diff')?.scrollTop||0
       box.innerHTML='<h3>'+(i?'手機 → 電腦':'電腦 → 手機')+'<button class="chooseNew">選取所有新增</button></h3><nav>'+
@@ -105,7 +108,7 @@ function openExchange({ pc, phone, token }) {
       const b=ev.target.closest('button')
       if(!b||b.disabled)return
       ev.preventDefault()
-      if(b.dataset.tab){category=b.dataset.tab;render();return}
+      if(b.dataset.tab){category=b.dataset.tab;render();box.querySelector('.diff').scrollTop=0;return}
       if(b.classList.contains('chooseNew')) { for(const x of items) if(!x.old)selected.add(x) }
       if(b.dataset.item!=null){
         const x=items[+b.dataset.item]

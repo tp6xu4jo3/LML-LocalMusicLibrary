@@ -178,7 +178,7 @@ struct Session
         if (probe)
             return;
         auto root = folder(folder(storage, L"Music"), L"LML");
-        for (wstring name : {L"Audio", L"Covers", L"State", L"Updates"})
+        for (wstring name : {L"Audio", L"Covers", L"Lyrics", L"State", L"Updates"})
         {
             auto dir = folder(root, name);
             ids[name] = dir;

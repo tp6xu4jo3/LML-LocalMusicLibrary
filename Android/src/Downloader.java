@@ -216,7 +216,9 @@ final class Downloader {
           "--ignore-config",
           "--no-simulate",
           "--no-warnings",
-          "--no-progress",
+          "--progress",
+          "--progress-delta", "0.4",
+          "--progress-template", "download:LML_PROGRESS%(progress._percent_str)s",
           "--newline",
           "--no-abort-on-error",
           "--js-runtimes",
@@ -246,6 +248,14 @@ final class Downloader {
       try (BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"))) {
         String line;
         while ((line = reader.readLine()) != null) {
+          if (line.startsWith("LML_PROGRESS")) {
+            String value = line.substring("LML_PROGRESS".length()).replace("%", "").trim();
+            if (value.matches("[0-9]+([.][0-9]+)?")) {
+              String note = "第 " + (count + 1) + " 首 · " + value + "%";
+              home.runOnUiThread(() -> home.js("downloadProgress(" + JSONObject.quote(note) + ",false,false," + Double.parseDouble(value) + ")"));
+            }
+            continue;
+          }
           if (!line.startsWith("LML{")) {
             if (!line.trim().isEmpty()) detail = line.substring(0, Math.min(260, line.length()));
             if (line.startsWith("ERROR:")) error = detail;

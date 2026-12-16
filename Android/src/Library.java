@@ -37,7 +37,7 @@ final class Library {
     }
     if (!id.endsWith(":Music/LML")) throw new IOException("請選擇內部儲存空間的 Music/LML");
     list("", id);
-    for (String dir : new String[] { "State", "Audio", "Covers", "Updates" }) {
+    for (String dir : new String[] { "State", "Audio", "Covers", "Lyrics", "Updates" }) {
       if (!docs.containsKey(dir)) {
         Uri folder = DocumentsContract.createDocument(
           resolver,
@@ -239,7 +239,32 @@ final class Library {
     if (!failed.isEmpty()) throw new IOException("曲庫已更新，但 " + failed.size() + " 個音檔未能刪除，請檢查 Music/LML/Audio");
   }
 
+  String readLyrics(String key) throws Exception {
+    if (!key.matches("sha256:[a-f0-9]{64}")) throw new IOException("歌詞識別碼無效");
+    Uri file = docs.get("Lyrics/" + key.substring(7) + ".json");
+    if (file == null) throw new IOException("找不到歌詞");
+    byte[] data = read(file);
+    if (!key.equals("sha256:" + hash(data))) throw new IOException("歌詞驗證失敗");
+    return new String(data, "UTF-8");
+  }
+
+  void storeLyrics() throws Exception {
+    JSONArray songs = db.getJSONArray("tracks");
+    for (int i = 0; i < songs.length(); i++) {
+      JSONObject song = songs.getJSONObject(i);
+      if (song.isNull("lyrics")) continue;
+      String text = song.getString("lyrics");
+      if (text.isEmpty() || text.startsWith("sha256:")) continue;
+      byte[] bytes = text.getBytes("UTF-8");
+      String id = hash(bytes), path = "Lyrics/" + id + ".json";
+      if (!docs.containsKey(path)) write(path, bytes, "application/json");
+      readLyrics("sha256:" + id);
+      song.put("lyrics", "sha256:" + id);
+    }
+  }
+
   void save() throws Exception {
+    storeLyrics();
     String last = base, old = edit;
     list("State/", DocumentsContract.getDocumentId(docs.get("State")));
     latest("pc");

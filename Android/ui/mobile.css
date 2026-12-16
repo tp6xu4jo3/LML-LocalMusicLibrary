@@ -99,6 +99,7 @@ main {
 .albums {
   gap: 14px;
 }
+.albums > .pinCard,
 .album {
   flex: 0 0 clamp(134px, 38vw, 195px);
   min-width: 0;
@@ -115,6 +116,7 @@ main {
   gap: 16px;
   scroll-snap-type: x proximity;
 }
+.artists > .pinCard { flex:0 0 84px; }
 .artists button {
   flex-direction: column;
   gap: 9px;
@@ -802,3 +804,12 @@ body button.pill:active {
 
 .catalog .albums {grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
 .catalog .artists {grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}
+
+@media(max-width:380px){
+  .headingTools { max-width:100%; flex-wrap:wrap; }
+  .hero .actions [data-a='playAll'] {min-width:0; flex:1 1 110px;}
+  .hero p {overflow-wrap:anywhere}
+  .lineEditor nav {max-height:34dvh;overflow:auto;flex-shrink:0}
+  .lineEditor aside {flex-wrap:wrap}
+  .lineEditor aside input[type=range] {min-width:80px}
+}

@@ -271,6 +271,7 @@ function manageSelection(a, anchor) {
   if (!choosing || !ids.length || busy) return
   const tracks = ids.map((f) => songs.find((t) => t.file === f))
   if (a === 'bulk') {
+    if (ids.length === 1) return songMenu(tracks[0].id,anchor,false)
     options(
       '已選 ' + ids.length + ' 首',
       [
@@ -492,7 +493,6 @@ function artistStrip(items = artists, pin = false) {
   )
 }
 function render() {
-  closeMenu()
   page.classList.toggle('picking', choosing)
   const q = query.value.trim().toLowerCase()
   if (q) {

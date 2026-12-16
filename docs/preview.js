@@ -20,7 +20,7 @@ window.previewHost = (() => {
         if(db){show();return}
         const splash=document.createElement('section')
         splash.className='startupSplash'
-        splash.innerHTML=document.querySelector('.brand').outerHTML+'<progress max="100"></progress><p>正在準備試聽音樂</p>'
+        splash.innerHTML=document.querySelector('.brand').outerHTML+'<progress max="100"></progress>'
         document.body.append(splash)
         let record
         try { record = await fetch('sample/album.json').then(r=>{if(!r.ok)throw Error('載入失敗');return r.json()}) }
@@ -87,6 +87,9 @@ window.previewHost = (() => {
         return emit({ notice: '預覽版請使用瀏覽器的視窗控制' })
       case 'deleteSource':
         remove([m.id])
+        break
+      case 'orderAlbums':
+        db.albums=JSON.parse(m.ids).map(id=>db.albums.find(a=>a.id===id))
         break
       case 'editAlbum': {
         const album = db.albums.find(a => a.id === m.id)

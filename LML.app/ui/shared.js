@@ -368,6 +368,12 @@ const homePins = (() => {
       stored.artists = [...new Set(get('artists').map(x => x === old ? next : x))].filter(Boolean)
       persist()
     },
+    reorder(kind,records) {
+      const pins=get(kind)
+      stored[kind]=records.map(x=>x.id).filter(id=>pins.includes(id))
+      persist()
+      return records
+    },
     order(kind, records, id) {
       const pinned = get(kind)
       return [...records.filter(x => pinned.includes(id(x))).sort((a,b) => pinned.indexOf(id(a))-pinned.indexOf(id(b))),
@@ -386,3 +392,44 @@ const homePins = (() => {
   }
 })()
 const matchesQuery = (q, ...fields) => fields.some(v => String(v ?? '').toLocaleLowerCase().includes(q.toLocaleLowerCase()))
+
+// The hosts supply callbacks; presentation and action order are shared.
+function actionMenu(items, emit) {
+  const rank = name => /永久|刪除|確定移除/.test(name) ? 5 :
+    /移出|移除/.test(name) ? 4 : /封面|本機選擇/.test(name) ? 3 :
+    /更改|命名|編輯/.test(name) ? 2 : /跳轉/.test(name) ? 1 : 0
+  return '<div class="actionMenu">' + items.filter(Boolean)
+    .sort((a,b)=>rank(a.name)-rank(b.name))
+    .map(item=>emit(item,item.danger || rank(item.name)===5 ? 'choice danger':'choice')).join('')+'</div>'
+}
+const sortableRows = '.sortTracks>.row,.sortLists>.list,.homeLists>.list,.catalog .albums>.album,.hero + .heading + .albums>.album'
+function moveSortingItem(d, main) {
+  const {parent,row,ghost,x,y} = d
+  const bounds=main.getBoundingClientRect()
+  if(y<bounds.top+45)main.scrollTop-=8
+  if(y>bounds.bottom-45)main.scrollTop+=8
+  ghost.style.top=y-d.offset+'px'
+  if(row.classList.contains('album')){
+    ghost.style.left=x-d.left+'px'
+    const box=parent.getBoundingClientRect()
+    if(x<box.left+32)parent.scrollLeft-=8
+    if(x>box.right-32)parent.scrollLeft+=8
+    const target=[...parent.children].find(el=>{
+      const b=el.getBoundingClientRect()
+      return x>=b.left && x<b.right && y>=b.top && y<b.bottom
+    })
+    if(target && target!==row)parent.insertBefore(row,row.compareDocumentPosition(target)&4 ? target.nextSibling : target)
+  }else{
+    const before=[...parent.children].find(el=>{
+      const b=el.getBoundingClientRect()
+      return el!==row && b.top+b.height/2>y
+    })||null
+    if(row.nextElementSibling!==before)parent.insertBefore(row,before)
+  }
+}
+function orderedCards(d, records, kind, resolve){
+  const ordered=[...d.parent.children].map(el=>resolve(el.dataset.v))
+  if(ordered.length!==records.length || new Set(ordered).size!==records.length || ordered.some(x=>!x))return records
+  if(d.parent.closest('.catalog,.sortLists'))return ordered
+  return homePins.reorder(kind,ordered)
+}
