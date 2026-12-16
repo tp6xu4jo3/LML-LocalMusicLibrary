@@ -195,6 +195,28 @@ partial class Player
                              db.tracks.Where(t => !present.Contains(t.file)).Select(t => t.id).ToArray() };
         }
     }
+    void EditAlbum(string id, string title, string[] order)
+    {
+        lock (dbLock)
+        {
+            var db = ReadDb();
+            var album = db.albums.Single(a => a.id == id);
+            if (title != null)
+            {
+                title = title.Trim();
+                if (title.Length == 0 || title.Length > 160) throw new Exception("請確認專輯名稱");
+                album.title = title;
+            }
+            if (order != null)
+            {
+                var entries = album.entries.ToDictionary(e => e.trackId);
+                if (order.Length != entries.Count || !new HashSet<string>(order).SetEquals(entries.Keys))
+                    throw new Exception("專輯曲目已變更，請重新整理");
+                album.entries = order.Select((trackId, index) => new Entry { trackId = trackId, number = index + 1 }).ToList();
+            }
+            WriteDb(db, true);
+        }
+    }
     void SaveLists(string value, string uploadId = null, string image = null)
     {
         lock (dbLock)

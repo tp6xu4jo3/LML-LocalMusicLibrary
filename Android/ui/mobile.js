@@ -276,11 +276,8 @@ function draw() {
       ids.length +
       ' 首歌曲</p></div></section>' +
       playControls(true, true)
-    html += list
-      ? '<div class="listTools"><small>長按歌曲即可拖曳排序</small></div><section class="sortTracks">' +
-        rows(ids) +
-        '</section>'
-      : rows(ids)
+    html += '<div class="listTools"><small>長按歌曲即可拖曳排序</small></div><section class="sortTracks">' +
+      rows(ids) + '</section>'
   } else {
     const ids =
       route === 'all'
@@ -713,7 +710,10 @@ function edit() {
     return menu(o.title, [
       ['原創封面', preset],
       ['從本機選擇', () => pickLocal('albums', subject)],
-      ['移除專輯，保留歌曲', () => removeRecords([], [subject])],
+      ['刪除專輯', () => menu('刪除「' + o.title + '」？', [
+        ['只刪除專輯，保留音源', () => removeRecords([], [o.id])],
+        ['連同所有音源刪除', () => removeRecords(o.entries.map(e => e.trackId), [o.id])],
+      ])],
       [
         '重新命名',
         () =>
@@ -811,17 +811,6 @@ function options(ids, inQueue = false) {
           ],
         ]),
     ])
-  }
-  if (!inQueue && route === 'albums' && ids.length === 1) {
-    const o = group(route, subject),
-      n = o.entries.findIndex((e) => e.trackId === ids[0])
-    const move = (d) => {
-      o.entries.splice(n + d, 0, o.entries.splice(n, 1)[0])
-      o.entries.forEach((e, i) => (e.number = i + 1))
-      save(route)
-    }
-    if (n > 0) items.push(['上移', () => move(-1)])
-    if (n + 1 < o.entries.length) items.push(['下移', () => move(1)])
   }
   menu(choosing ? '已選 ' + ids.length + ' 首' : title(tracks.get(ids[0])), items)
 }
@@ -980,9 +969,22 @@ function finishDrag(cancel = false) {
   blockClick = performance.now() + 350
   if (!cancel && d.row.isConnected && d.from !== Array.from(d.parent.children).indexOf(d.row)) {
     const ids = Array.from(d.parent.children, (r) => r.dataset.v)
-    if (d.lists) db.playlists = ids.map((id) => group('playlists', id))
-    else group('playlists', subject).trackIds = ids
-    save('playlists')
+    if (d.lists) {
+      db.playlists = ids.map((id) => group('playlists', id))
+      save('playlists')
+    } else if (route === 'albums') {
+      const album = group('albums', subject)
+      let n = 0
+      album.entries = album.entries.map((e, i) => ({
+        trackId: ids.includes(e.trackId) ? ids[n++] : e.trackId, number: i + 1
+      }))
+      save('albums')
+    } else if (route === 'playlists') {
+      const list = group('playlists', subject)
+      let n = 0
+      list.trackIds = list.trackIds.map(id => ids.includes(id) ? ids[n++] : id)
+      save('playlists')
+    }
   }
   draw()
 }
@@ -1139,7 +1141,10 @@ function removeArtist(name) {
       '從曲庫移除歌曲與專輯',
       () =>
         removeRecords(
-          db.tracks.filter((t) => t.artist === name).map((t) => t.id),
+          [...new Set([
+            ...db.tracks.filter(t => t.artist === name).map(t => t.id),
+            ...db.albums.filter(a => a.artist === name).flatMap(a => a.entries.map(e => e.trackId)),
+          ])],
           db.albums.filter((a) => a.artist === name).map((a) => a.id),
         ),
     ],
@@ -1154,9 +1159,10 @@ function removeRecords(ids, albums = []) {
         db.albums = db.albums.filter((a) => !albums.includes(a.id))
         db.singles = db.singles.filter((id) => !ids.includes(id))
         for (const a of db.albums) a.entries = a.entries.filter((e) => !ids.includes(e.trackId))
+        if (ids.length) db.albums = db.albums.filter(a => a.entries.length)
         for (const l of db.playlists) {
           l.trackIds = l.trackIds.filter((id) => !ids.includes(id))
-          if (albums.includes(l.coverAlbum)) l.coverAlbum = null
+          if (!db.albums.some(a => a.id === l.coverAlbum)) l.coverAlbum = null
         }
         for (const t of db.tracks)
           if (!db.singles.includes(t.id) && !db.albums.some((a) => a.entries.some((e) => e.trackId === t.id)))

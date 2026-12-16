@@ -339,6 +339,7 @@ function action(a, i, anchor) {
         options(
           albums[selected].title,
           [
+            ['renameAlbum', '更改專輯名稱'],
             ['cover', '更換專輯封面'],
             ['askAlbum', '刪除專輯', '', true],
           ],
@@ -354,6 +355,21 @@ function action(a, i, anchor) {
           anchor,
         )
       break
+    case 'renameAlbum': {
+      if (busy || route !== 'album') break
+      const album = albums[selected]
+      dialog('更改專輯名稱',
+        '<label>專輯名稱<input id="albumName" maxlength="160" value="' +
+        esc(album.title) + '"></label><button class="pill" id="renameAlbumSave">儲存</button>')
+      $('#renameAlbumSave').onclick = () => {
+        const title = $('#albumName').value.trim()
+        if (!title) return $('#albumName').focus()
+        modal.close()
+        send('editAlbum', { id: album.id, title })
+      }
+      $('#albumName').select()
+      break
+    }
     case 'cover':
       coverEditor('album', albums[selected].id, albums[selected].title, albums[selected].image)
       break
@@ -508,7 +524,7 @@ function artistDialog(artist, rename) {
   const removeLabel = records.length ? '刪除藝人、專輯及音源' : '刪除藝人及音源'
   const content = rename
     ? '<label>新藝人名稱<input id="artistName" maxlength="120" autocomplete="off"></label>' +
-      '<small class="artistNote">同步更新歌曲與專輯的藝人名稱，並保留藝人封面。</small>'
+      '<small class="artistNote">同步更新歌曲與專輯的藝人名稱。同名藝人將合併，優先保留既有藝人封面。</small>'
     : '<label class="albumOption"><input type="radio" name="artistMode" value="artist" checked>' +
       '<span><strong>只刪除藝人</strong><small>移除藝人頁面和藝人封面，清除這位藝人的署名。保留專輯、音源和播放清單。</small></span></label>' +
       '<label class="albumOption"><input type="radio" name="artistMode" value="sources"' +
@@ -560,11 +576,6 @@ function artistDialog(artist, rename) {
     const name = input?.value.trim() || ''
     if (rename && !name) return input.focus()
     if (rename && name === artist) return modal.close()
-    if (rename && artists.some((a) => a.name === name)) {
-      input.setCustomValidity('已有同名藝人，請使用其他名稱')
-      input.oninput = () => input.setCustomValidity('')
-      return input.reportValidity()
-    }
     if (mode === 'sources' && missing) return
     if (mode === 'sources' && ids.has(current?.file)) {
       audio.pause()
@@ -707,14 +718,22 @@ function finishDrag(e, cancel = false) {
   d.row.classList.remove('grabbing')
   const to = [...d.parent.children].indexOf(d.row)
   if (!cancel && to >= 0 && to !== d.from) {
-    if (d.isList) lists.splice(to, 0, lists.splice(d.from, 1)[0])
-    else {
-      const list = lists[selected],
-        order = [...d.parent.children].map((el) => el.dataset.file)
+    if (d.isList) {
+      lists.splice(to, 0, lists.splice(d.from, 1)[0])
+      save()
+    } else {
+      const order = [...d.parent.children].map((el) => el.dataset.file)
       let n = 0
-      list.files = list.files.map((f) => (order.includes(f) ? order[n++] : f))
+      if (route === 'album') {
+        const album = albums[selected]
+        const fullOrder = album.entries.map(e => order.includes(e.trackId) ? order[n++] : e.trackId)
+        send('editAlbum', { id: album.id, order: JSON.stringify(fullOrder) })
+      } else if (route === 'list') {
+        const list = lists[selected]
+        list.files = list.files.map((f) => (order.includes(f) ? order[n++] : f))
+        save()
+      }
     }
-    save()
   }
   render()
 }

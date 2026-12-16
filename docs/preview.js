@@ -79,6 +79,12 @@ window.previewHost = (() => {
       case 'deleteSource':
         remove([m.id])
         break
+      case 'editAlbum': {
+        const album = db.albums.find(a => a.id === m.id)
+        if (m.title) album.title = m.title
+        if (m.order) album.entries = JSON.parse(m.order).map((trackId, i) => ({ trackId, number: i + 1 }))
+        break
+      }
       case 'deleteAlbum':
         db.albums = db.albums.filter((a) => a.id !== m.id)
         if (m.mode === 'sources') remove(JSON.parse(m.tracks))

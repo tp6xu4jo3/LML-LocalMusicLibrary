@@ -594,11 +594,8 @@ function render() {
       selectButton() +
       btn('more', 'more', '更多選項', 'round dots') +
       '</div></div></div>' +
-      (album
-        ? rows(shown, true)
-        : '<small class="hint">長按歌曲即可拖曳排序</small><section class="sortTracks">' +
-          rows(shown) +
-          '</section>')
+      '<small class="hint">長按歌曲即可拖曳排序</small><section class="sortTracks">' +
+      rows(shown, album) + '</section>'
   }
   syncSelection()
 }

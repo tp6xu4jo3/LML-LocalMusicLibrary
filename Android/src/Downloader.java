@@ -149,11 +149,18 @@ final class Downloader {
     return b.start();
   }
 
-  File convert(File job, File input, String fmt) throws Exception {
-    if (fmt.equals("best") && !input.getName().endsWith(".mp4")) return input;
+  File convert(File job, File input, String fmt, String codec) throws Exception {
+    boolean copy = false;
     if (fmt.equals("best")) {
+      if ("opus".equals(codec)) {
+        if (input.getName().endsWith(".opus")) return input;
+        fmt = "opus";
+        copy = true;
+      } else if (input.getName().endsWith(".mp4")) {
+        fmt = "m4a";
+        copy = "aac".equals(codec) || codec.startsWith("mp4a");
+      } else return input;
       unpack("ffmpeg", "ffmpeg", FF);
-      fmt = "m4a";
     }
     Map<String, String> codecs = new HashMap<>();
     String[] names = { "opus", "mp3", "m4a", "wav", "flac", "aac", "alac", "vorbis" };
@@ -174,7 +181,7 @@ final class Downloader {
         input.getPath(),
         "-vn",
         "-c:a",
-        codecs.get(fmt),
+        copy ? "copy" : codecs.get(fmt),
         output.getPath()
       )
     );
@@ -221,7 +228,7 @@ final class Downloader {
           "-o",
           "%(id)s.%(ext)s",
           "--print",
-          "after_move:LML%(.{filepath,title,artist,uploader,playlist_title,album,id,duration})j"
+          "after_move:LML%(.{filepath,title,artist,uploader,playlist_title,album,id,duration,acodec})j"
         )
       );
       if ("Singles".equals(request.getString("kind"))) Collections.addAll(
@@ -249,7 +256,7 @@ final class Downloader {
           if (!input.isFile()) throw new IOException("找不到音檔");
           status("第 " + (count + 1) + " 首 · " + meta.optString("title"));
           stage = "轉換音訊";
-          File media = convert(job, input, format);
+          File media = convert(job, input, format, meta.optString("acodec", ""));
           stage = "寫入曲庫";
           status("正在寫入曲庫 · " + meta.optString("title"));
           new Imports(home, lib).accept(request, meta, media);
