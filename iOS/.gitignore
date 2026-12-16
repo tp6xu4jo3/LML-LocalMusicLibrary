@@ -7,3 +7,4 @@ build/
 Payload/
 *.ipa
 __pycache__/
+LMLIcon@*x.png

@@ -59,10 +59,48 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
                       saved["tracks"] is [Record] else { throw CocoaError(.fileReadCorruptFile) }
                 try catalog.save(saved)
                 db = saved
+            } else {
+                call("demoProgress",[0])
+                defer {call("demoProgress",[100])}
+                try installDemo()
             }
             ready = true
             call("LML.update",[db])
         } catch { call("toast",["無法讀取曲庫"]) }
+    }
+    private func installDemo() throws {
+        let folder=Bundle.main.bundleURL.appendingPathComponent("Web/sample")
+        let data=try Data(contentsOf:folder.appendingPathComponent("album.json"))
+        guard let sample=try JSONSerialization.jsonObject(with:data) as? Record,
+              let songs=sample["tracks"] as? [Record] else {throw CocoaError(.fileReadCorruptFile)}
+        var records=[Record](), entries=[Record](), copied=[URL]()
+        do {
+            for (i,song) in songs.enumerated() {
+                guard let file=song["file"] as? String else {continue}
+                let key=UUID().uuidString
+                let source=folder.appendingPathComponent(file).deletingPathExtension().appendingPathExtension("m4a")
+                let target=root.appendingPathComponent(key)
+                try FileManager.default.copyItem(at:source,to:target)
+                copied.append(target)
+                var item=song
+                item["id"]=key
+                item["video"]=String(file.prefix(11))
+                item["file"]=key
+                item.removeValue(forKey:"hash")
+                item.removeValue(forKey:"sha256")
+                records.append(item)
+                entries.append(["number":i+1,"trackId":key])
+                call("demoProgress",[(i+1)*99/songs.count])
+            }
+            var next=db
+            next["tracks"]=records
+            next["albums"]=[["id":"lml_preview","title":"LML Preview","artist":"Kevin MacLeod","entries":entries] as Record]
+            try catalog.save(next)
+            db=next
+        } catch {
+            for url in copied {try? FileManager.default.removeItem(at:url)}
+            throw error
+        }
     }
     private func save(_ next: Record) throws {
         try catalog.save(next)

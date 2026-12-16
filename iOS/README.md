@@ -1,5 +1,5 @@
 # LML for iOS
 
-在 macOS 安裝 Xcode 與 XcodeGen，於此目錄執行 `python3 prepare.py` 和 `xcodegen generate`，開啟 LML.xcodeproj 並選取開發團隊及唯一的 Bundle ID。使用「匯入」從「檔案」選擇系統支援的音訊。
+使用 GitHub Actions 的 **iOS IPA** 工作流程，或在已安裝 Xcode、Homebrew 的 Mac 於此目錄執行 `bash build.sh`。產物為供個人側載的 `LML.ipa`，簽署教學見主 README。
 
-此目標尚待 Xcode 編譯、簽署與實機驗證。僅提供本機曲庫，未提供 YouTube 下載、示範專輯自動安裝及跨裝置同步。
+使用 [Python Apple Support](https://github.com/beeware/Python-Apple-support) 與 [yt-dlp](https://github.com/yt-dlp/yt-dlp)。Python 在裝置內執行，僅請求原生 M4A 音訊。音源及 SQLite 曲庫存於 App 私有資料夾，解除安裝會移除資料。

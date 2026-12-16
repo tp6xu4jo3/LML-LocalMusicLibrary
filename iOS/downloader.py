@@ -30,6 +30,8 @@ def run(folder):
                              album=info.get("playlist_title") or info.get("album") or info["title"]))
 
     try:
+        import certifi
+        os.environ["SSL_CERT_FILE"] = certifi.where()
         import yt_dlp
         link = request["link"]
         url = urlparse(link)

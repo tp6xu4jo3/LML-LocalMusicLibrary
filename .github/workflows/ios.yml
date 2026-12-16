@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -22,3 +22,25 @@ jobs:
           name: LML-iOS
           path: iOS/LML.ipa
           if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LML-iOS
+      - name: Verify and publish v2.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          unzip -tq LML.ipa
+          unzip -p LML.ipa Payload/LML.app/LML > app
+          file app | grep 'Mach-O.*arm64'
+          gh release upload v2.1.0 LML.ipa --repo "$GITHUB_REPOSITORY" --clobber
+          digest=$(gh release view v2.1.0 --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|select(.name=="LML.ipa")|.digest')
+          test "$digest" = "sha256:$(sha256sum LML.ipa | cut -d' ' -f1)"

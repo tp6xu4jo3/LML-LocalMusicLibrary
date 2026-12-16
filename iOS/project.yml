@@ -6,6 +6,8 @@ targets:
     deploymentTarget: '16.0'
     sources:
       - Player.swift
+      - LMLIcon@2x.png
+      - LMLIcon@3x.png
       - Catalog.swift
       - Downloads.swift
       - path: Web
@@ -23,6 +25,8 @@ targets:
           set -e
           source "$PROJECT_DIR/Python.xcframework/build/utils.sh"
           export EXPANDED_CODE_SIGN_IDENTITY="-"
+          export CODESIGNING_FOLDER_PATH="$TARGET_BUILD_DIR/$WRAPPER_NAME"
+          export PLATFORM_FAMILY_NAME=iOS
           install_python Python.xcframework
           cp -R "$PROJECT_DIR/packages/." "$CODESIGNING_FOLDER_PATH/python/lib/python3.13/"
     settings:
@@ -38,6 +42,9 @@ targets:
       path: Info.plist
       properties:
         UILaunchScreen: {}
+        CFBundleIcons:
+          CFBundlePrimaryIcon:
+            CFBundleIconFiles: [LMLIcon]
         UIBackgroundModes: [audio]
         CFBundleShortVersionString: '2.1.0'
         CFBundleVersion: '11'
