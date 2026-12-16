@@ -35,7 +35,7 @@ let db,
   queue = [],
   route = 'home',
   subject = '',
-  historyStack = [],
+  returnArtist = '',
   version,
   latest
 let current = '',
@@ -101,7 +101,7 @@ function receive(data, installed, available) {
     (['albums', 'playlists'].includes(route) && !group(route, subject))
   ) {
     route = 'home'
-    historyStack = []
+    returnArtist = ''
   }
   footer.hidden = !current
   draw()
@@ -162,13 +162,13 @@ function rows(ids, jump = false) {
       .join('') || '<p class="empty">尚無歌曲</p>'
   )
 }
-function albumGrid(items) {
+function albumGrid(items, pin = false) {
   return (
     '<div class="albums">' +
     items
       .map(
-        (o) =>
-          '<div class="album" data-a="albums" data-v="' +
+        (o) => {
+          const html = '<div class="album" data-a="albums" data-v="' +
           esc(o.id) +
           '"><div class="art">' +
           img(art(o)) +
@@ -177,7 +177,9 @@ function albumGrid(items) {
           esc(o.title) +
           '</b><small>' +
           artistLink(o.artist) +
-          '</small></div>',
+          '</small></div>'
+          return pin ? homePins.mark('albums',o.id,html) : html
+        },
       )
       .join('') +
     '</div>'
@@ -191,10 +193,12 @@ function listCard(o) {
     o.id,
   )
 }
-function artistStrip() {
+function artistStrip(items = artists, pin = false) {
   return '<div class="artists">' +
-      artists
-        .map((a) => label('artist', img(a.art) + names(a.name, a.ids.length + ' 首歌曲'), '', a.name))
+      items.map(a => {
+        const html = label('artist',img(a.art)+names(a.name,a.ids.length+' 首歌曲'),'',a.name)
+        return pin ? homePins.mark('artists',a.name,html) : html
+      })
         .join('') +
       '</div>'
 }
@@ -215,14 +219,14 @@ function draw() {
       playControls() +
       '</section>'
     html +=
-      head('專輯', label('allAlbums', '全部')) + albumGrid(db.albums.slice().reverse())
+      head('專輯', '<div class="headingTools">'+homePins.controls('albums')+label('allAlbums','全部')+'</div>') + albumGrid(homePins.order('albums',db.albums.slice().reverse(),x=>x.id),true)
     html +=
-      head('藝人', label('allArtists', '全部')) +
-      artistStrip()
+      head('藝人','<div class="headingTools">'+homePins.controls('artists')+label('allArtists','全部')+'</div>') +
+      artistStrip(homePins.order('artists',artists,x=>x.name),true)
     html +=
-      head('播放清單', button('create', 'plus', '建立播放清單', 'round')) +
-      '<section class="sortLists">' +
-      db.playlists.map(listCard).join('') +
+      head('播放清單','<div class="headingTools">'+homePins.controls('playlists')+button('create','plus','建立播放清單','round')+label('allLists','全部')+'</div>') +
+      '<section class="homeLists">' +
+      homePins.order('playlists',db.playlists,x=>x.id).map(x=>homePins.mark('playlists',x.id,listCard(x))).join('') +
       '</section>'
     html += head('隨機選曲', button('remix', 'shuffle', '換一批', 'round')) + rows(mix)
     html += label('all', '全部歌曲 <small>' + all.length + ' 首</small>' + icon('right'), 'allLink')
@@ -231,6 +235,10 @@ function draw() {
     shown = []
     html = backBtn + head(records ? '全部專輯' : '全部藝人') +
       '<section class="catalog">' + (records ? albumGrid(db.albums.slice().reverse()) : artistStrip()) + '</section>'
+  } else if (route === 'allLists') {
+    shown = []
+    html = backBtn + head('全部播放清單',button('create','plus','建立播放清單','round')) +
+      '<section class="sortLists">' + db.playlists.map(listCard).join('') + '</section>'
   } else if (route === 'artist') {
     const a = artists.find((x) => x.name === subject)
     if (!a) return go('home')
@@ -294,6 +302,15 @@ function draw() {
       head(route === 'all' ? '全部歌曲' : '搜尋「' + subject + '」') +
       playControls(false, true) +
       rows(ids)
+    if (route === 'results') {
+      const ar = artists.filter(a=>matchesQuery(subject,a.name))
+      const aa = db.albums.filter(a=>matchesQuery(subject,a.title,a.artist))
+      const ll = db.playlists.filter(a=>matchesQuery(subject,a.title))
+      html = backBtn + head('搜尋「'+subject+'」') + head('歌曲 · '+ids.length) + rows(ids) +
+        head('藝人 · '+ar.length) + artistStrip(ar) +
+        head('專輯 · '+aa.length) + albumGrid(aa) +
+        head('播放清單 · '+ll.length) + ll.map(listCard).join('')
+    }
   }
   page.innerHTML = html
   syncSelection()
@@ -314,8 +331,8 @@ function resetPage() {
 }
 function go(next, id = '') {
   if (modal.open) modal.close()
-  if (next === 'home') historyStack = []
-  else historyStack.push([route, subject, main.scrollTop, solo])
+  homePins.cancel()
+  returnArtist = route === 'artist' && next === 'albums' ? subject : ''
   resetPage()
   route = next
   subject = id
@@ -343,13 +360,10 @@ function back() {
     toggleSelect()
     return true
   }
-  if (!historyStack.length) return false
-  resetPage()
-  let y
-  ;[route, subject, y, solo] = historyStack.pop()
-  draw()
-  main.scrollTop = y
-  motion()
+  if (homePins.active()) { homePins.cancel(); draw(); return true }
+  if (route === 'home') return false
+  if (route === 'albums' && returnArtist) go('artist',returnArtist)
+  else go('home')
   return true
 }
 function initialQueue() {
@@ -768,7 +782,7 @@ function toast(s) {
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => (el.hidden = true), 2100)
 }
-function options(ids, inQueue = false) {
+function options(ids, inQueue = false, fromRow = false) {
   const items = [
     ['加入播放清單', () => addSongs(ids)],
     ['刪除音源', () => removeRecords(ids)],
@@ -796,6 +810,12 @@ function options(ids, inQueue = false) {
     ])
   if (ids.length === 1)
     items.push(['從本機選擇封面', () => pickLocal('tracks', ids[0])], ['編輯歌曲', () => renameSong(ids[0])])
+  if (fromRow && ids.length === 1) {
+    const t = tracks.get(ids[0])
+    if (artists.some(a=>a.name===t.artist)) items.push(['跳轉到藝人',()=>go('artist',t.artist)])
+    const found = db.albums.filter(a=>a.entries.some(e=>e.trackId===t.id))
+    if (found.length) items.push(['跳轉到專輯',()=> found.length === 1 ? go('albums',found[0].id) : menu('跳轉到專輯',found.map(a=>[a.title,()=>go('albums',a.id)]))])
+  }
   if (!inQueue && route === 'playlists') {
     const o = group(route, subject)
     items.push([
@@ -816,6 +836,12 @@ function options(ids, inQueue = false) {
 }
 document.onclick = (e) => {
   if (performance.now() < blockClick) return
+  const pin = e.target.closest('.pinCard')
+  if (pin && homePins.active()) {
+    if (!homePins.toggle(pin.dataset.pinId)) toast('最多釘選三個')
+    draw()
+    return
+  }
   const row = e.target.closest('#page .row')
   if (choosing && row) {
     const id = row.dataset.v
@@ -847,6 +873,14 @@ document.onclick = (e) => {
   if (a === 'choose' || a === 'reload') return send(a)
   if (!db) return
   switch (a) {
+    case 'pinMode':
+      homePins.start(v)
+      draw()
+      break
+    case 'pinConfirm':
+      homePins.commit()
+      draw()
+      break
     case 'close':
       modal.close()
       break
@@ -912,7 +946,7 @@ document.onclick = (e) => {
       edit()
       break
     case 'options':
-      options([v], !!b.closest('.queueRows'))
+      options([v], !!b.closest('.queueRows'), true)
       break
     case 'remix':
       remix()
@@ -992,7 +1026,7 @@ main.addEventListener(
   'touchstart',
   (e) => {
     if (drag) finishDrag(true)
-    if (choosing || modal.open || e.touches.length !== 1 || e.target.closest('.artistLink,.dots')) return
+    if (homePins.active() || choosing || modal.open || e.touches.length !== 1 || e.target.closest('.artistLink,.dots')) return
     const row = e.target.closest('.sortTracks>.row,.sortLists>.list')
     if (!row) return
     const t = e.touches[0],
@@ -1128,7 +1162,9 @@ function changeArtist(name, next) {
   for (const record of [...db.tracks, ...db.albums]) if (record.artist === name) record.artist = key
   if (next && !db.artistCovers[next] && db.artistCovers[name]) db.artistCovers[next] = db.artistCovers[name]
   if (name !== key) delete db.artistCovers[name]
-  go('home')
+  homePins.renameArtist(name,next)
+  if (next) { subject = next; route = 'artist'; main.scrollTop = 0 }
+  else go('home')
   updateNames()
 }
 function renameArtist(name) {
@@ -1167,7 +1203,8 @@ function removeRecords(ids, albums = []) {
         for (const t of db.tracks)
           if (!db.singles.includes(t.id) && !db.albums.some((a) => a.entries.some((e) => e.trackId === t.id)))
             db.singles.push(t.id)
-        go('home')
+        if ((route === 'albums' && !db.albums.some(a=>a.id===subject)) ||
+            (route === 'artist' && !db.tracks.some(t=>t.artist===subject) && !db.albums.some(a=>a.artist===subject))) go('home')
         send('deleteRecords', { tracks: db.tracks, albums: db.albums, singles: db.singles, playlists: db.playlists, ids })
       },
     ],

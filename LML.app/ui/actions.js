@@ -52,6 +52,15 @@ function action(a, i, anchor) {
       render()
       $('.soloFilter').focus({ preventScroll: true })
       break
+    case 'pinMode':
+      homePins.start(anchor.dataset.v)
+      render()
+      break
+    case 'pinConfirm':
+      homePins.commit()
+      render()
+      break
+    case 'allLists':
     case 'allAlbums':
     case 'allArtists':
     case 'allSongs':
@@ -246,6 +255,17 @@ function action(a, i, anchor) {
     case 'songMore':
       songMenu(i, anchor)
       break
+    case 'songArtist': {
+      const n = artists.findIndex(x => x.name === songs[i]?.artist)
+      if (n >= 0) go('artist',n)
+      break
+    }
+    case 'songAlbum': {
+      const matches = albums.filter(x => x.entries.some(e => e.trackId === songs[i]?.file))
+      if (matches.length === 1) go('album',albums.indexOf(matches[0]))
+      else if (matches.length) options('跳轉到專輯',matches.map(x=>['album',esc(x.title),albums.indexOf(x)]),anchor)
+      break
+    }
     case 'songCover':
       coverEditor('song', songs[i].file, songs[i].title, songArt(songs[i]))
       break
@@ -476,6 +496,8 @@ function songMenu(i, anchor) {
       ['add', '加入播放清單', i],
       ['editSong', '編輯歌名與藝人', i],
       ['songCover', '更換歌曲封面', i],
+      artists.some(x=>x.name===song.artist) && ['songArtist','跳轉到藝人',i],
+      albums.some(x=>x.entries.some(e=>e.trackId===song.file)) && ['songAlbum','跳轉到專輯',i],
       route === 'list' && lists[selected]?.files.includes(song.file) && ['unlink', '從這份播放清單移除', i],
       ['askDelete', '刪除音源', i, true],
     ],
@@ -663,7 +685,7 @@ function askDelete(i) {
   )
 }
 function reorderDrag(e) {
-  if (choosing || e.button !== 0 || busy || modal.open || e.target.closest('.artistLink,.dots,.sub')) return
+  if (homePins.active() || choosing || e.button !== 0 || busy || modal.open || e.target.closest('.artistLink,.dots,.sub')) return
   const row = e.target.closest('.sortTracks>.row,.sortLists>.list')
   if (!row) return
   const parent = row.parentElement,
@@ -755,6 +777,12 @@ document.onclick = (e) => {
     return
   }
   if (performance.now() < blockClick) return
+  const pin = e.target.closest('.pinCard')
+  if (pin && homePins.active()) {
+    if (!homePins.toggle(pin.dataset.pinId)) toast('最多釘選三個')
+    render()
+    return
+  }
   const row = e.target.closest('#page .row[data-file]')
   if (choosing && row) {
     const id = row.dataset.file

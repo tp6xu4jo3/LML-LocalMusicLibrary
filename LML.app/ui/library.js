@@ -74,7 +74,7 @@ function library({ library: db, missing, importTools }) {
     modal.close()
     resetSelection()
   }
-  const prev = route === 'album' ? albums[selected]?.id : null
+  const prev = route === 'album' ? albums[selected]?.id : route === 'list' ? lists[selected]?.id : null
   const unavailable = new Set(missing)
   trackCredits = new Map(db.tracks.map((t) => [t.id, t.artist]))
   const byId = new Map()
@@ -110,7 +110,7 @@ function library({ library: db, missing, importTools }) {
       t.album = { ...solo, artist: t.artist || solo.artist, tracks: singles.includes(t) ? singles : [t] }
   artistCovers = db.artistCovers || {}
   buildArtists()
-  if (prev) selected = albums.findIndex((a) => a.id === prev)
+  if (prev) selected = (route === 'album' ? albums : lists).findIndex(a => a.id === prev)
   mix = shuffledCopy(songs).slice(0, 10)
   if (current && !byId.has(current.file)) {
     audio.pause()
@@ -442,13 +442,13 @@ const back = () =>
   icon('back') +
   esc(returnArtist && route === 'album' ? returnArtist : '我的音樂庫') +
   '</button>'
-function albumGrid(items) {
+function albumGrid(items, pin = false) {
   return (
     '<div class="albums">' +
     items
       .map((a) => {
         const i = albums.indexOf(a)
-        return (
+        const html = (
           '<button class="album" data-a="album" data-v="' +
           i +
           '"><div class="art"><img src="' +
@@ -463,26 +463,29 @@ function albumGrid(items) {
           artistLink(a.artist) +
           '</small></button>'
         )
+        return pin ? homePins.mark('albums', a.id, html) : html
       })
       .join('') +
     '</div>'
   )
 }
-function artistStrip() {
+function artistStrip(items = artists, pin = false) {
   return (
     '<div class="artists">' +
-    artists
+    items
       .map(
-        (a, i) =>
-          '<button data-a="artist" data-v="' +
-          i +
+        (a) => {
+          const html = '<button data-a="artist" data-v="' +
+          artists.indexOf(a) +
           '"><img src="' +
           a.image +
           '"><span class="cut"><b>' +
           esc(a.name) +
           '</b><small>' +
           a.tracks.length +
-          ' 首歌曲</small></span></button>',
+          ' 首歌曲</small></span></button>'
+          return pin ? homePins.mark('artists', a.name, html) : html
+        },
       )
       .join('') +
     '</div>'
@@ -493,10 +496,15 @@ function render() {
   page.classList.toggle('picking', choosing)
   const q = query.value.trim().toLowerCase()
   if (q) {
-    shown = songs.filter((s) =>
-      [s.title, s.artist, s.album.title, s.name].join(' ').toLowerCase().includes(q),
-    )
-    page.innerHTML = '<br>' + heading('搜尋結果', btn('home', 'x', '清除搜尋', 'round')) + rows(shown)
+    shown = songs.filter(s => matchesQuery(q,s.title,s.name,s.artist,s.album.title))
+    const aa = albums.filter(a => matchesQuery(q,a.title,a.artist))
+    const ar = artists.filter(a => matchesQuery(q,a.name))
+    const ll = lists.filter(a => matchesQuery(q,a.title))
+    page.innerHTML = '<br>' + heading('搜尋結果', btn('home','x','清除搜尋','round')) +
+      heading('歌曲 · ' + shown.length) + rows(shown) +
+      heading('藝人 · ' + ar.length) + (ar.length ? artistStrip(ar) : '<p class="empty">無符合項目</p>') +
+      heading('專輯 · ' + aa.length) + (aa.length ? albumGrid(aa) : '<p class="empty">無符合項目</p>') +
+      heading('播放清單 · ' + ll.length) + (ll.length ? ll.map(x => listCard(x,lists.indexOf(x))).join('') : '<p class="empty">無符合項目</p>')
     return
   }
   if (route === 'home') {
@@ -512,15 +520,15 @@ function render() {
       playControls() +
       btn('scan', 'refresh', '重新掃描音樂庫', 'round') +
       '</div></section>' +
-      heading('專輯', '<button data-a="allAlbums">全部</button>') +
-      albumGrid(albums) +
+      heading('專輯', '<div class="headingTools">' + homePins.controls('albums') + '<button data-a="allAlbums">全部</button></div>') +
+      albumGrid(homePins.order('albums', albums, x => x.id), true) +
       '<div class="artistBand">' +
-      heading('藝人', '<button data-a="allArtists">全部</button>') +
-      artistStrip() +
+      heading('藝人', '<div class="headingTools">' + homePins.controls('artists') + '<button data-a="allArtists">全部</button></div>') +
+      artistStrip(homePins.order('artists',artists,x=>x.name),true) +
       '</div><div class="split"><div>' +
-      heading('播放清單', btn('create', 'plus', '建立播放清單', 'round')) +
-      '<section class="sortLists">' +
-      lists.map((l, i) => listCard(l, i)).join('') +
+      heading('播放清單', '<div class="headingTools">' + homePins.controls('playlists') + btn('create','plus','建立播放清單','round') + '<button data-a="allLists">全部</button></div>') +
+      '<section class="homeLists">' +
+      homePins.order('playlists',lists,x=>x.id).map(x => homePins.mark('playlists',x.id,listCard(x,lists.indexOf(x)))).join('') +
       '</section></div><div>' +
       heading('隨機選曲', btn('remix', 'shuffle', '換一批', 'round')) +
       rows(mix) +
@@ -535,6 +543,10 @@ function render() {
     shown = []
     page.innerHTML = back() + '<br><br>' + heading(records ? '全部專輯' : '全部藝人') +
       '<section class="catalog">' + (records ? albumGrid(albums) : artistStrip()) + '</section>'
+  } else if (route === 'allLists') {
+    shown = []
+    page.innerHTML = back() + '<br><br>' + heading('全部播放清單',btn('create','plus','建立播放清單','round')) +
+      '<section class="sortLists">' + lists.map((x,i)=>listCard(x,i)).join('') + '</section>'
   } else if (route === 'allSongs') {
     shown = songs.slice().reverse()
     page.innerHTML =
@@ -600,6 +612,7 @@ function render() {
   syncSelection()
 }
 function go(r, i = 0) {
+  homePins.cancel()
   artistSingles = false
   randomStart = false
   resetSelection()

@@ -49,6 +49,7 @@ function onHostMessage({ data: d }) {
   }
   if (d.notice) return toast(d.notice)
   if (d.renamedArtist) {
+    homePins.renameArtist(d.renamedArtist,d.newName)
     if (route === 'artist' && selected === d.renamedArtist) selected = d.newName
     if (returnArtist === d.renamedArtist) returnArtist = d.newName
     return

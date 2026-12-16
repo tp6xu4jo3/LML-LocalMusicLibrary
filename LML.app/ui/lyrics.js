@@ -166,8 +166,8 @@ const Lyrics = (() => {
     const root = document.createElement('section')
     root.className = 'lineEditor'
     root.innerHTML =
-      '<nav><b>編輯歌詞</b><input hidden type="file" accept=".txt,text/plain"><button>清除時間</button>' +
-      button('download', '匯入 TXT') +
+      '<nav><b>編輯歌詞</b><input hidden type="file" accept=".txt,.lrc,text/plain"><button>-.25</button><button>清除時間</button>' +
+      button('download', '匯入 TXT / LRC') + '<button>匯出 LRC</button><button>教學</button>' +
       '<button class="pill">儲存</button>' +
       button('x', '取消') +
       '</nav><article></article><aside>' +
@@ -180,7 +180,18 @@ const Lyrics = (() => {
       range = root.querySelector('[type=range]'),
       box = root.querySelector('article'),
       msg = root.querySelector('output')
-    const [clear, load, save, cancel] = root.querySelectorAll('nav button')
+    const [offset, clear, load, exportLrc, help, save, cancel] = root.querySelectorAll('nav button')
+    const undo = []
+    const snapshot = () => Array.from(box.children, r => ({ raw:r.children[1].value,text:r.lastChild.value }))
+    function remember() { undo.push(snapshot()); if (undo.length > 100) undo.shift() }
+    const parseTime = raw => { const m = raw.match(/^(\d+):([0-5]?\d(?:\.\d{1,3})?)$/); return m ? Math.round((+m[1]*60 + +m[2])*1000) : null }
+    root.addEventListener('keydown',e=>{
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='z' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault()
+        const previous=undo.pop()
+        if(previous) fill(previous)
+      }
+    })
     const stamp = (ms) => time(ms / 1000) + '.' + String(Math.floor((ms % 1000) / 10)).padStart(2, '0')
     let focus
     function select(row) {
@@ -190,24 +201,21 @@ const Lyrics = (() => {
     }
     function add(l = {}) {
       const row = document.createElement('div')
-      row.innerHTML = '<input placeholder="分:秒" aria-label="時間"><input aria-label="歌詞">'
-      const [at, txt] = row.children
+      row.innerHTML = '<button class="stampRow" type="button" aria-label="記錄目前播放時間" title="記錄目前播放時間">'+icon('stopwatch')+'</button><input placeholder="分:秒" aria-label="時間"><input aria-label="歌詞">'
+      const [mark, at, txt] = row.children
       txt.value = l.text || ''
-      at.value = l.ms == null ? '' : stamp(l.ms)
+      at.value = l.raw ?? (l.ms == null ? '' : stamp(l.ms))
       row.addEventListener('focusin', () => select(row))
-      let pressed
-      row.onpointerdown = () => {
-        select(row)
-        pressed = audio.paused ? null : clock()
-      }
-      row.onclick = (e) => {
-        select(row)
-        if (e.target !== at && !audio.paused) at.value = stamp(pressed ?? clock())
-        pressed = null
-      }
+      const markTime = () => { remember(); select(row); at.value = stamp(clock()) }
+      mark.onclick = markTime
+      at.addEventListener('click',markTime)
+      for (const field of [at,txt]) field.addEventListener('beforeinput',e=>{
+        if (!e.isComposing && !(field===txt && e.inputType==='deleteContentBackward' && !txt.selectionStart && !txt.selectionEnd && box.children.length>1)) remember()
+      })
       function erase(e) {
         if (e.isComposing || txt.selectionStart || txt.selectionEnd || box.children.length === 1) return
         e.preventDefault()
+        remember()
         const prev = row.previousElementSibling
         if (!prev && txt.value) return
         const target = (prev || row.nextElementSibling).lastChild
@@ -221,6 +229,7 @@ const Lyrics = (() => {
         const text = e.clipboardData?.getData('text/plain')
         if (text == null || !/[\r\n]/.test(text)) return
         e.preventDefault()
+        remember()
         const lines = text.replace(/\r\n?/g, '\n').split('\n')
         const prefix = txt.value.slice(0, txt.selectionStart)
         const suffix = txt.value.slice(txt.selectionEnd)
@@ -245,6 +254,7 @@ const Lyrics = (() => {
         if (e.key === 'Backspace') return erase(e)
         if (e.key === 'Enter') {
           e.preventDefault()
+          remember()
           const rest = txt.value.slice(txt.selectionEnd)
           txt.value = txt.value.slice(0, txt.selectionStart)
           add({ text: rest })
@@ -265,16 +275,41 @@ const Lyrics = (() => {
     fill(lines)
     load.onclick = () => file.click()
     file.onchange = async () => {
-      if (file.files[0])
-        fill(
-          (await file.files[0].text())
-            .split(/\r\n?|\n/)
-            .filter(Boolean)
-            .map((text) => ({ text })),
-        )
+      if (!file.files[0]) return
+      const data=await file.files[0].text()
+      remember()
+      if (/\.lrc$/i.test(file.files[0].name)) {
+        const parsed=[]
+        const adjustment=Number(data.match(/\[offset:([+-]?\d+)\]/i)?.[1] || 0)
+        for(const line of data.split(/\r\n?|\n/)) {
+          const tags=[...line.matchAll(/\[(\d+:[0-5]?\d(?:\.\d{1,3})?)\]/g)]
+          const text=line.replace(/\[\d+:[0-5]?\d(?:\.\d{1,3})?\]/g,'').trim()
+          if(text) for(const tag of tags) parsed.push({ms:Math.max(0,parseTime(tag[1])+adjustment),text})
+        }
+        parsed.sort((a,b)=>a.ms-b.ms)
+        if (!parsed.length) return toast('找不到有效 LRC 時間標記')
+        fill(parsed)
+      } else fill(data.split(/\r\n?|\n/).filter(Boolean).map(text=>({text})))
+      file.value=''
     }
+    exportLrc.onclick=()=>{
+      const records=snapshot().filter(r=>r.text.trim())
+      if(records.some(r=>parseTime(r.raw)==null)) return toast('匯出 LRC 前請設定每句時間')
+      const blob=new Blob([records.map(r=>'['+r.raw+']'+r.text).join('\n')],{type:'text/plain;charset=utf-8'})
+      if (mobile) { send('exportLyrics',{name:(track().title||track().name||'lyrics')+'.lrc',value:records.map(r=>'['+r.raw+']'+r.text).join('\n')}); return }
+      const url=URL.createObjectURL(blob), link=document.createElement('a')
+      link.href=url;link.download=(track().title||'lyrics')+'.lrc';link.click()
+      setTimeout(()=>URL.revokeObjectURL(url),1000)
+    }
+    help.onclick=()=>{
+      const panel=document.createElement('dialog')
+      panel.innerHTML='<h2>歌詞編輯教學</h2><p>貼上多行文字或匯入 TXT / LRC。點碼表或時間欄記錄播放時間，文字欄只編輯文字。拖曳進度條可定位。-.25 讓所有已設定時間提前 0.25 秒（最低為 0）。Ctrl+Z 復原。儲存前需確認時間依序增加，或全部留空。</p><button class="pill">關閉</button>'
+      root.append(panel);panel.querySelector('button').onclick=()=>{panel.close();panel.remove()};panel.showModal()
+    }
+    offset.onclick=()=>{ remember();for(const row of box.children){const at=row.children[1],v=parseTime(at.value);if(v!=null)at.value=stamp(Math.max(0,v-250))} }
     clear.onclick = () => {
-      for (const row of box.children) row.firstChild.value = ''
+      remember()
+      for (const row of box.children) row.children[1].value = ''
     }
     const done = () => {
       root.remove()
@@ -304,7 +339,6 @@ const Lyrics = (() => {
       range,
       (v) => {
         edit.drag = true
-        focus.firstChild.value = stamp(v)
         paint()
       },
       (v) => {
@@ -316,7 +350,7 @@ const Lyrics = (() => {
       const result = []
       for (const row of box.children) {
         const text = row.lastChild.value.trim(),
-          raw = row.firstChild.value.trim()
+          raw = row.children[1].value.trim()
         if (!text) continue
         const m = raw.match(/^(\d+):([0-5]?\d(?:\.\d{1,3})?)$/)
         const ms = m ? Math.round((+m[1] * 60 + +m[2]) * 1000) : null
@@ -326,7 +360,7 @@ const Lyrics = (() => {
           (result.length &&
             ((result[0].ms == null) !== (ms == null) || (ms != null && ms <= result.at(-1).ms)))
         ) {
-          row.firstChild.focus()
+          row.children[1].focus()
           return toast('請全部留空或依序設定每句時間，格式為 分:秒')
         }
         result.push({ ms, text })

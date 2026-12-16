@@ -1,5 +1,7 @@
 'use strict'
 const paths = {
+  pin: 'M15 3l6 6-4 1-3 5-5-5 5-3zM9 15l-6 6',
+  stopwatch: 'M12 7a7 7 0 1 0 0 14 7 7 0 0 0 0-14M9 3h6M12 3v4M12 10v4l3 2',
   lyrics: 'M3 5h18M3 12h10M3 19h10M19 18v-7l3 2M19 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   pencil: 'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4',
   phone: 'M3 10a9 9 0 0 1 15-5l3 3m0-6v6h-6M21 14a9 9 0 0 1-15 5l-3-3m0 6v-6h6',
@@ -342,3 +344,45 @@ function drawLibraryWave(g, w, h, dt, ms) {
   g.fillRect(0, 0, w, h)
   g.restore()
 }
+
+// Shared product rules for home pinning and collection search. Pins are device-local preferences.
+const homePins = (() => {
+  const key = 'lml.homePins.v1'
+  let stored
+  try { stored = JSON.parse(localStorage.getItem(key)) || {} } catch { stored = {} }
+  let active = '', draft = []
+  const get = kind => Array.isArray(stored[kind]) ? stored[kind].slice(0, 3) : []
+  const persist = () => { try { localStorage.setItem(key, JSON.stringify(stored)) } catch {} }
+  return {
+    active: () => active,
+    start(kind) { active = active === kind ? '' : kind; draft = active ? get(kind) : [] },
+    cancel() { active = ''; draft = [] },
+    toggle(id) {
+      if (draft.includes(id)) draft = draft.filter(x => x !== id)
+      else if (draft.length < 3) draft.push(id)
+      else return false
+      return true
+    },
+    commit() { if (active) { stored[active] = draft.slice(); persist() }; this.cancel() },
+    renameArtist(old, next) {
+      stored.artists = [...new Set(get('artists').map(x => x === old ? next : x))].filter(Boolean)
+      persist()
+    },
+    order(kind, records, id) {
+      const pinned = get(kind)
+      return [...records.filter(x => pinned.includes(id(x))).sort((a,b) => pinned.indexOf(id(a))-pinned.indexOf(id(b))),
+        ...records.filter(x => !pinned.includes(id(x)))]
+    },
+    controls(kind) {
+      return btn('pinMode','pin','釘選（最多三個）','round pinControl' + (active === kind ? ' chosen' : ''),kind) +
+        (active === kind ? btn('pinConfirm','check','確認釘選','round pinControl',kind) : '')
+    },
+    mark(kind, id, html) {
+      if (active !== kind) return html
+      return '<div class="pinCard" data-pin-id="' + esc(id) + '">' + html +
+        '<button type="button" class="pinPick' + (draft.includes(id) ? ' chosen' : '') + '" aria-pressed="' +
+        draft.includes(id) + '" aria-label="選取釘選">' + icon(draft.includes(id) ? 'check' : 'pin') + '</button></div>'
+    }
+  }
+})()
+const matchesQuery = (q, ...fields) => fields.some(v => String(v ?? '').toLocaleLowerCase().includes(q.toLocaleLowerCase()))

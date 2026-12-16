@@ -47,8 +47,9 @@ main {
 }
 .hero {
   display: block;
-  height: 174px;
-  padding-top: 21px;
+  height: auto;
+  min-height: 174px;
+  padding: 21px 0 18px;
   background: radial-gradient(ellipse at 72% 44%, #14232e, transparent 75%);
 }
 .hero h1 {
@@ -60,7 +61,8 @@ main {
   letter-spacing: 0;
 }
 .hero .actions {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   margin: 20px 0 0;
   gap: 8px;
 }
@@ -792,8 +794,10 @@ body button.pill:active {
   background: var(--accent);
 }
 .hero .actions [data-a='playAll'] {
-  min-width: 116px;
-  width: 116px;
+  min-width: min(116px,100%);
+  width: auto;
+  max-width: 100%;
+  white-space: normal;
 }
 
 .catalog .albums {grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}

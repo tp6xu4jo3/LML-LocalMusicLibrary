@@ -2090,3 +2090,17 @@ body.swapping::after {
 .lineEditor article::-webkit-scrollbar { width: 6px; }
 .lineEditor article::-webkit-scrollbar-thumb { background: #ffffff24; border-radius: 8px; }
 .lineEditor article::-webkit-scrollbar-track { background: transparent; }
+
+/* Shared home pin controls and responsive action rows. */
+.headingTools { display:flex; align-items:center; flex-wrap:wrap; justify-content:flex-end; gap:6px; }
+.heading { min-width:0; gap:8px; flex-wrap:wrap; }
+.actions { flex-wrap:wrap; min-width:0; }
+.pinCard { position:relative; min-width:0; }
+.pinCard > :first-child { width:100%; }
+.pinPick { position:absolute; right:6px; top:6px; z-index:2; background:#12171deb; border:1px solid #ffffff35; border-radius:50%; width:34px; height:34px; }
+.pinPick.chosen,.pinControl.chosen { color:var(--accent); border-color:var(--accent); background:#18302e; }
+.homeLists { display:grid; gap:8px; }
+.lineEditor article div { grid-template-columns:32px minmax(65px,85px) minmax(0,1fr); align-items:center; }
+.lineEditor article .stampRow { width:30px; height:36px; }
+.lineEditor nav { min-height:0; }
+@media(max-width:360px) { .headingTools { gap:3px; } .lineEditor article { padding-inline:8px; } .lineEditor article div { gap:5px; grid-template-columns:28px 65px minmax(0,1fr); } }
