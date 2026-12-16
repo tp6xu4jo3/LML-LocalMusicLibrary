@@ -10,9 +10,8 @@ function openExchange({ pc, phone, token }) {
   const groups = { tracks: '歌曲', albums: '專輯', playlists: '播放清單' }
   dialog(
     '手機同步',
-    '<section id="exchange"><p>連接一台 Android 手機，選擇 USB「傳輸檔案」。同步期間請勿編輯曲庫。<button id="apk">更新手機 App ↗</button></p><div class="panes"></div><button class="pill" id="transfer">同步</button></section>',
+    '<section id="exchange"><p>連接一台 Android 手機，選擇 USB「傳輸檔案」。同步期間請勿編輯曲庫。</p><div class="panes"></div><p id="syncEstimate"></p><button class="pill" id="transfer">同步</button></section>',
   )
-  $('#apk').onclick = () => syncPhone('update')
   const sides = [pc, phone].map((db, i) => {
     const other = i ? pc : phone
     const byId = new Map(other.tracks.map((t) => [t.id, t]))
@@ -75,131 +74,70 @@ function openExchange({ pc, phone, token }) {
     items.forEach((x, index) => { x.index = index })
     const box = document.createElement('section')
     $('.panes').append(box)
-    const selected = new Set(),
-      queued = new Set()
+    const selected = new Set()
     let category = 'tracks'
-    const included = new Set()
-    function refreshIncluded() {
-      included.clear()
-      for (const {k,t} of queued) {
-        if (k === 'albums') t.entries.forEach(e => included.add(e.trackId))
-        if (k === 'playlists') t.trackIds.forEach(id => included.add(id))
-      }
-      for (const x of items) if (covered(x)) {
-        selected.delete(x)
-        queued.delete(x)
-      }
+    const dependencies = () => new Set([...selected].flatMap(x => x.k === 'albums' ? x.t.entries.map(e=>e.trackId) : x.k === 'playlists' ? x.t.trackIds : []))
+    const covered = x => x.k === 'tracks' && !x.old && dependencies().has(x.t.id)
+    const fields = {title:'名稱',artist:'藝人',cover:'封面',lyrics:'歌詞',entries:'專輯曲目／順序',trackIds:'播放清單曲目／順序',year:'年份',art:'封面樣式',coverAlbum:'封面來源'}
+    const changeLabels = x => {
+      if(!x.old) return x.conflict ? '同名項目，保留兩份' : '新增'
+      const labels=Object.keys(fields).filter(k=>Object.hasOwn(x.t,k)||Object.hasOwn(x.old,k))
+        .filter(k=>JSON.stringify(canonical(x.t,k))!==JSON.stringify(syncValue(x.old,k))).map(k=>fields[k])
+      return labels.join('、') || '藝人封面或收錄歌曲歌詞'
     }
-    const covered = x => x.k === 'tracks' && !x.old && included.has(x.t.id)
-    const side = {
-      queued,
-      selection: () =>
-        Object.fromEntries(
-          Object.keys(groups).map((k) => [k, [...queued].filter((x) => x.k === k).map((x) => x.t.id)]),
-        ),
+    const selection = () => Object.fromEntries(Object.keys(groups).map(k=>[k,[...selected].filter(x=>x.k===k&&!covered(x)).map(x=>x.t.id)]))
+    const stats = () => {
+      const ids=new Set([...dependencies(),...selection().tracks])
+      const missing=[...ids].map(id=>db.tracks.find(t=>t.id===id)).filter(t=>t&&!match(t))
+      return {audio:missing.length,records:Object.values(selection()).flat().length}
     }
-    const rows = (list, q) =>
-      list
-        .map(
-          (x) =>
-            '<button ' + (covered(x) ? 'disabled ' : '') + 'data-item="' +
-            x.index +
-            '" class="' +
-            (selected.has(x) ? 'chosen' : '') +
-            '"><span class="cut">' +
-            esc(x.name) +
-            '</span><small>' +
-            esc(covered(x) ? '已在佇列' : x.conflict ? (x.old ? '內容不同' : '同名 · 保留兩份') : x.t.artist || groups[x.k]) +
-            '</small>' +
-            icon(q ? 'x' : covered(x) || selected.has(x) ? 'check' : 'plus') +
-            '</button>',
-        )
-        .join('')
+    const side={selected,selection,stats,render}
     function render() {
-      refreshIncluded()
-      const available = items.filter((x) => x.k === category && !queued.has(x))
-      box.innerHTML =
-        '<h3>' +
-        (i ? '手機' : '電腦') +
-        '<button class="chooseNew" title="跨分類選取所有新增項目">全選</button></h3><nav>' +
-        Object.keys(groups)
-          .map(
-            (k) =>
-              '<button data-tab="' +
-              k +
-              '" class="' +
-              (category === k ? 'chosen' : '') +
-              '">' +
-              groups[k] +
-              '</button>',
-          )
-          .join('') +
-        '</nav><section class="diff">' +
-        (rows(available, false) || '<p>沒有相異項目</p>') +
-        '</section><button class="enqueue" ' +
-        (!selected.size ? 'disabled' : '') +
-        '>加入佇列 ↓　' +
-        selected.size +
-        '</button><b>傳送至' +
-        (i ? '電腦' : '手機') +
-        ' · ' +
-        queued.size +
-        '</b><section class="waiting">' +
-        rows([...queued], true) +
-        '</section>'
+      const visible=items.filter(x=>x.k===category)
+      const y=box.querySelector('.diff')?.scrollTop||0
+      box.innerHTML='<h3>'+(i?'手機 → 電腦':'電腦 → 手機')+'<button class="chooseNew">選取所有新增</button></h3><nav>'+
+        Object.keys(groups).map(k=>'<button data-tab="'+k+'" class="'+(category===k?'chosen':'')+'">'+groups[k]+' · '+items.filter(x=>x.k===k).length+'</button>').join('')+
+        '</nav><section class="diff">'+(visible.map(x=>'<details class="syncItem"><summary><button data-item="'+x.index+'" '+(covered(x)?'disabled':'')+' class="'+(selected.has(x)||covered(x)?'chosen':'')+'">'+icon(selected.has(x)||covered(x)?'check':'plus')+'<span class="cut">'+esc(x.name)+'</span><small>'+esc(covered(x)?'由專輯／清單補傳':changeLabels(x))+'</small></button></summary>'+
+        (x.old?'<p>變更：'+esc(changeLabels(x))+'</p>'+(['albums','playlists'].includes(x.k)?'<p>傳送端 '+(x.t.entries||x.t.trackIds).length+' 首，接收端 '+(x.old.entries||x.old.trackIds).length+' 首</p>':'<p>選取此方向將採用傳送端資訊。</p>'):'<p>接收端缺少此項目。</p>')+'</details>').join('')||'<p>沒有相異項目</p>')+'</section>'
+      box.querySelector('.diff').scrollTop=y
     }
-    box.onclick = (e) => {
-      const b = e.target.closest('button')
-      if (!b || b.disabled) return
-      if (b.classList.contains('chooseNew')) {
-        for (const x of items) if (!x.old && !queued.has(x) && !covered(x)) selected.add(x)
-        return render()
+    box.onclick = ev => {
+      const b=ev.target.closest('button')
+      if(!b||b.disabled)return
+      ev.preventDefault()
+      if(b.dataset.tab){category=b.dataset.tab;render();return}
+      if(b.classList.contains('chooseNew')) { for(const x of items) if(!x.old)selected.add(x) }
+      if(b.dataset.item!=null){
+        const x=items[+b.dataset.item]
+        if(!selected.delete(x)){
+          selected.add(x)
+          const opposite=sides[1-i]
+          for(const y of opposite.selected)if(x.k===y.k&&x.old?.id===y.t.id&&y.old?.id===x.t.id)opposite.selected.delete(y)
+          opposite.render()
+        }
       }
-      const y = box.querySelector('.diff').scrollTop
-      if (b.dataset.tab) {
-        category = b.dataset.tab
-        render()
-        return
-      }
-      if (b.classList.contains('enqueue')) {
-        for (const x of selected) queued.add(x)
-        selected.clear()
-        render()
-        const wait = box.querySelector('.waiting')
-        wait.scrollTop = wait.scrollHeight
-        wait.animate([{ transform: 'translateY(-40px)', opacity: 0.2 }, {}], { duration: 320 })
-      } else {
-        const x = items[+b.dataset.item]
-        if (!queued.delete(x) && !selected.delete(x)) selected.add(x)
-        render()
-      }
-      box.querySelector('.diff').scrollTop = y
+      render();updateSummary()
     }
     render()
     return side
   })
-  $('#transfer').onclick = () => {
-    const all = sides.flatMap((s) => [...s.queued])
-    if (!all.length) return toast('請先將項目加入佇列')
-    if ([...sides[0].queued].some((x) => [...sides[1].queued].some((y) => x.k === y.k && x.old === y.t)))
-      return toast('相同項目只能選擇一個傳送方向')
-    const start = () =>
-      syncPhone('transfer', {
-        token,
-        outgoing: JSON.stringify(sides[0].selection()),
-        incoming: JSON.stringify(sides[1].selection()),
-      })
-    const conflicts = all.filter((x) => x.old)
-    if (!conflicts.length) return start()
-    const area = $('#exchange')
-    const prompt = document.createElement('section')
-    prompt.className = 'resolution'
-    prompt.innerHTML =
-      '<h2>以傳送端內容更新接收端？</h2><p>' +
-      conflicts.map((x) => esc(x.name)).join('、') +
-      '</p><button>返回選擇</button> <button class="pill">確認更新</button>'
-    area.append(prompt)
-    prompt.querySelector('button').onclick = () => prompt.remove()
-    prompt.lastElementChild.onclick = start
+  function updateSummary(){
+    const totals=sides.map(s=>s.stats())
+    const audio=totals.reduce((n,t)=>n+t.audio,0), records=totals.reduce((n,t)=>n+t.records,0)
+    $('#transfer').textContent='同步 · '+audio+' 個新增音源 / '+records+' 項資料'
+    $('#transfer').disabled=!records
+    $('#syncEstimate').textContent='容量須於裝置確認實際檔案後計算；既有音源不重複傳送。'
+  }
+  updateSummary()
+  $('#transfer').onclick=()=>{
+    const conflicts=sides.flatMap(s=>[...s.selected]).filter(x=>x.old)
+    const start=()=>syncPhone('transfer',{token,outgoing:JSON.stringify(sides[0].selection()),incoming:JSON.stringify(sides[1].selection())})
+    if(!conflicts.length)return start()
+    const prompt=document.createElement('section')
+    prompt.className='resolution'
+    prompt.innerHTML='<h2>確認覆蓋接收端內容？</h2><p>'+conflicts.map(x=>esc(x.name)).join('、')+'</p><button>返回選擇</button> <button class="pill">確認更新</button>'
+    $('#exchange').append(prompt)
+    prompt.querySelector('button').onclick=()=>prompt.remove()
+    prompt.lastElementChild.onclick=start
   }
 }

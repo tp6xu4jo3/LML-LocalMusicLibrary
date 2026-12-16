@@ -296,7 +296,7 @@ const Lyrics = (() => {
       const records=snapshot().filter(r=>r.text.trim())
       if(records.some(r=>parseTime(r.raw)==null)) return toast('匯出 LRC 前請設定每句時間')
       const blob=new Blob([records.map(r=>'['+r.raw+']'+r.text).join('\n')],{type:'text/plain;charset=utf-8'})
-      if (mobile) { send('exportLyrics',{name:(track().title||track().name||'lyrics')+'.lrc',value:records.map(r=>'['+r.raw+']'+r.text).join('\n')}); return }
+      if (mobile || !window.previewHost) { send('exportLyrics',{name:(track().title||track().name||'lyrics')+'.lrc',value:records.map(r=>'['+r.raw+']'+r.text).join('\n')}); return }
       const url=URL.createObjectURL(blob), link=document.createElement('a')
       link.href=url;link.download=(track().title||'lyrics')+'.lrc';link.click()
       setTimeout(()=>URL.revokeObjectURL(url),1000)

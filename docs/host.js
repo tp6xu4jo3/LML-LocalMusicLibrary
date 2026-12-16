@@ -116,6 +116,13 @@ function onHostMessage({ data: d }) {
     downloadState = progressText(d)
   }
   if ($('#status')) $('#status').textContent = downloadState
+  const bar=$('#downloadProgressBar')
+  if(bar){
+    bar.hidden=!busy && !d.done && !d.failure
+    if(d.done && !d.failure)bar.value=100
+    else if(d.total>0)bar.value=Math.min(99,100*Math.max(0,d.position-1)/d.total)
+    else bar.removeAttribute('value')
+  }
   $('.get').classList.toggle('active', busy)
   $('.get').lastChild.textContent = batchLabel || '下載'
   $('.get').title = busy ? downloadState : '下載音樂'

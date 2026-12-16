@@ -11,7 +11,7 @@ function downloads() {
           (f) => '<option value="' + f + '">' + (f === 'best' ? '自動最佳' : f.toUpperCase()) + '</option>',
         )
         .join('') +
-      '</select><small id="path"></small></fieldset><p id="status"></p><button class="pill" data-a="fetch" ' +
+      '</select><small id="path"></small></fieldset><p id="status"></p><progress id="downloadProgressBar" max="100" hidden></progress><button class="pill" data-a="fetch" ' +
       (busy ? 'disabled' : '') +
       '>' +
       icon('download') +
@@ -19,6 +19,7 @@ function downloads() {
   )
   $('#status').textContent = downloadState
   if (busy) {
+    $('#downloadProgressBar').hidden = false
     $('dialog fieldset').hidden = true
     $('[data-a=fetch]').hidden = true
   }
@@ -74,6 +75,8 @@ function submitDownload() {
   busy = true
   $('[data-a=fetch]').disabled = true
   $('#status').textContent = downloadState = '正在取得音訊資訊…'
+  $('#downloadProgressBar').hidden=false
+  $('#downloadProgressBar').removeAttribute('value')
   send('download', {
     link,
     artist: $('#albumArtist')?.value.trim() || '',

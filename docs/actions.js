@@ -263,7 +263,7 @@ function action(a, i, anchor) {
     case 'songAlbum': {
       const matches = albums.filter(x => x.entries.some(e => e.trackId === songs[i]?.file))
       if (matches.length === 1) go('album',albums.indexOf(matches[0]))
-      else if (matches.length) options('跳轉到專輯',matches.map(x=>['album',esc(x.title),albums.indexOf(x)]),anchor)
+      else if (matches.length) dialog('跳轉到專輯','<div class="menuItems">'+matches.map(x=>'<button data-a="album" data-v="'+albums.indexOf(x)+'">'+esc(x.title)+'</button>').join('')+'</div>')
       break
     }
     case 'songCover':
@@ -404,7 +404,13 @@ function action(a, i, anchor) {
       break
     case 'phone':
       if (busy) return toast('請先等待下載完成')
+      dialog('手機裝置','<div class="menuItems"><button data-a="syncLibrary">同步曲庫</button><button data-a="updatePhone">更新手機 App</button></div>')
+      break
+    case 'syncLibrary':
       syncPhone('scan')
+      break
+    case 'updatePhone':
+      syncPhone('update')
       break
     case 'download':
       downloads()

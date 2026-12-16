@@ -2104,3 +2104,19 @@ body.swapping::after {
 .lineEditor article .stampRow { width:30px; height:36px; }
 .lineEditor nav { min-height:0; }
 @media(max-width:360px) { .headingTools { gap:3px; } .lineEditor article { padding-inline:8px; } .lineEditor article div { gap:5px; grid-template-columns:28px 65px minmax(0,1fr); } }
+
+/* Shared progress, conflict and startup components. */
+progress { width:100%; height:8px; accent-color:var(--accent); }
+#downloadProgressBar[hidden] { display:none; }
+.startupSplash { position:fixed;inset:0;background:#000;z-index:120;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:22px;padding:24px; }
+.startupSplash .brand { margin:0; }
+.startupSplash progress { width:min(300px,80vw); }
+.startupSplash p { color:var(--muted);text-align:center; }
+.syncItem summary { list-style:none; display:flex; }
+.syncItem summary::marker { content:''; }
+.syncItem summary::before { content:'›';color:var(--muted);align-self:center; }
+.syncItem summary button { flex:1; min-width:0; }
+.syncItem p { margin:4px 8px 10px; color:var(--muted);font-size:12px; }
+#exchange .diff { height:min(44vh,480px); min-height:120px; }
+#exchange #syncEstimate { color:var(--muted); }
+@media(max-width:700px){#exchange .panes{grid-template-columns:1fr;display:grid;}#exchange .diff{height:26vh;}}

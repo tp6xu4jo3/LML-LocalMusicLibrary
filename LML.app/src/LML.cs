@@ -385,6 +385,13 @@ partial class Player : Form
             return;
         switch (m["cmd"])
         {
+        case "exportLyrics":
+            using (var picker = new SaveFileDialog { Filter = "LRC lyrics (*.lrc)|*.lrc", FileName = Path.GetFileName(m["name"]) })
+            {
+                if (picker.ShowDialog() == DialogResult.OK)
+                    File.WriteAllText(picker.FileName, m["value"], Encoding.UTF8);
+            }
+            break;
         case "lyrics":
             lock (dbLock) {
                 var library = ReadDb();

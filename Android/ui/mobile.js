@@ -49,6 +49,21 @@ let current = '',
 let dialogAction,
   solo = false,
   hasService = false
+function demoProgress(percent, error = '') {
+  let splash=$('.startupSplash')
+  if(!splash){
+    splash=document.createElement('section')
+    splash.className='startupSplash'
+    splash.innerHTML=brand.outerHTML+'<progress max="100"></progress><p></p>'
+    document.body.append(splash)
+  }
+  const bar=splash.querySelector('progress')
+  if(percent<0){bar.removeAttribute('value')}else bar.value=percent
+  splash.querySelector('p').textContent=error || '正在準備試聽音樂'
+  if(error){
+    const close=document.createElement('button');close.textContent='返回音樂庫';close.onclick=()=>splash.remove();splash.append(close)
+  } else if(percent===100)splash.remove()
+}
 function intro(message) {
   db = null
   footer.hidden = stage.hidden = true
@@ -1213,10 +1228,12 @@ function removeRecords(ids, albums = []) {
 
 let busy = false,
   downloadState = ''
-function downloadProgress(text, done = false, ok = false) {
+function downloadProgress(text, done = false, ok = false, percent = null) {
   downloadState = text
   busy = !done
   if ($('#status')) $('#status').textContent = text
+  const bar=$('#downloadProgressBar')
+  if(bar){bar.hidden=false;if(done&&ok)bar.value=100;else if(percent!=null)bar.value=percent;else bar.removeAttribute('value')}
   if (done && $('#link')) {
     if (ok) modal.close()
     else {
