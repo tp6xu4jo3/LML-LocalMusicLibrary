@@ -97,11 +97,45 @@ partial class Player
     {
         return (DateTime.UtcNow.Ticks - 621355968000000000L) / 10000;
     }
+    static bool LyricRef(string value)
+    {
+        return value != null && Regex.IsMatch(value, @"^sha256:[a-f0-9]{64}$");
+    }
+    static string LyricPath(string key)
+    {
+        if (!LyricRef(key)) throw new IOException("歌詞識別碼無效");
+        return Path.Combine(Store("Lyrics"), key.Substring(7) + ".json");
+    }
+    static string ReadLyric(string key)
+    {
+        var path = LyricPath(key);
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 || new FileInfo(path).Length > 16000000)
+            throw new IOException("歌詞檔案無效");
+        var bytes = File.ReadAllBytes(path);
+        if ("sha256:" + Digest(bytes) != key) throw new IOException("歌詞驗證失敗");
+        return Encoding.UTF8.GetString(bytes);
+    }
+    static string StoreLyric(string value)
+    {
+        if (String.IsNullOrEmpty(value) || LyricRef(value)) return value;
+        var data = Encoding.UTF8.GetBytes(value);
+        var key = "sha256:" + Digest(data);
+        var path = LyricPath(key);
+        if (!File.Exists(path))
+        {
+            var stage = path + "." + NewId();
+            File.WriteAllBytes(stage, data);
+            File.Move(stage, path);
+        }
+        ReadLyric(key);
+        return key;
+    }
     void WriteDb(Library db, bool shared = false)
     {
         if (shared)
             db.modified = Math.Max(NowMs(), db.modified + 1);
         Validate(db);
+        foreach (var track in db.tracks) track.lyrics = StoreLyric(track.lyrics);
         string tmp = IndexPath + ".tmp";
         File.WriteAllText(tmp, Json.Serialize(db));
         if (File.Exists(IndexPath))
@@ -143,7 +177,7 @@ partial class Player
             var db = ReadDb();
             var known = new HashSet<string>(db.tracks.Select(t => t.file), StringComparer.OrdinalIgnoreCase);
             var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            bool dirty = false;
+            bool dirty = db.tracks.Any(t=>!String.IsNullOrEmpty(t.lyrics) && !LyricRef(t.lyrics));
             var missingTools = MissingTools("ffmpeg", "ffprobe");
             bool skipped = false;
             foreach (var f in Directory.GetFiles(Store("Audio")).Where(IsAudio))
@@ -193,6 +227,28 @@ partial class Player
             return new { library = db, importTools = skipped ? missingTools : "",
                          missing =
                              db.tracks.Where(t => !present.Contains(t.file)).Select(t => t.id).ToArray() };
+        }
+    }
+    void EditAlbum(string id, string title, string[] order)
+    {
+        lock (dbLock)
+        {
+            var db = ReadDb();
+            var album = db.albums.Single(a => a.id == id);
+            if (title != null)
+            {
+                title = title.Trim();
+                if (title.Length == 0 || title.Length > 160) throw new Exception("請確認專輯名稱");
+                album.title = title;
+            }
+            if (order != null)
+            {
+                var entries = album.entries.ToDictionary(e => e.trackId);
+                if (order.Length != entries.Count || !new HashSet<string>(order).SetEquals(entries.Keys))
+                    throw new Exception("專輯曲目已變更，請重新整理");
+                album.entries = order.Select((trackId, index) => new Entry { trackId = trackId, number = index + 1 }).ToList();
+            }
+            WriteDb(db, true);
         }
     }
     void SaveLists(string value, string uploadId = null, string image = null)
@@ -292,11 +348,9 @@ partial class Player
                 if (name.Length == 0 || name.Length > 120)
                     throw new Exception("請確認藝人名稱");
                 if (name == artist) return;
-                if (db.tracks.Any(t => t.artist == name) || db.albums.Any(a => a.artist == name) ||
-                    db.artistCovers.ContainsKey(name))
-                    throw new Exception("已有同名藝人，請使用其他名稱");
+                // Artists are derived from names. Preserve the existing destination cover on merge.
                 string cover;
-                if (db.artistCovers.TryGetValue(artist, out cover))
+                if (!db.artistCovers.ContainsKey(name) && db.artistCovers.TryGetValue(artist, out cover))
                     db.artistCovers[name] = cover;
             }
             else if (mode == "artist" || mode == "sources")
@@ -332,7 +386,7 @@ partial class Player
         var original = Json.Serialize(db);
         if (artist != null) db.artistCovers.Remove(artist);
         Detach(db, ids);
-        WriteDb(db, artist != null);
+        WriteDb(db, true);
         try
         {
             foreach (var t in files)
@@ -353,7 +407,7 @@ partial class Player
             var restored = Json.Deserialize<Library>(original);
             if (removed.Count > 0)
                 Detach(restored, removed);
-            WriteDb(restored, artist != null && removed.Count > 0);
+            WriteDb(restored, removed.Count > 0);
             throw new IOException(
                 "刪除中斷，已回收 " + removed.Count + " / " + files.Count + " 份音源。" + e.Message, e);
         }

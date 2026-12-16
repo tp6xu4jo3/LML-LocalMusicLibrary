@@ -385,6 +385,16 @@ partial class Player : Form
             return;
         switch (m["cmd"])
         {
+        case "exportLyrics":
+            using (var picker = new SaveFileDialog { Filter = "LRC lyrics (*.lrc)|*.lrc", FileName = Path.GetFileName(m["name"]) })
+            {
+                if (picker.ShowDialog() == DialogResult.OK)
+                    File.WriteAllText(picker.FileName, m["value"], Encoding.UTF8);
+            }
+            break;
+        case "readLyrics":
+            Post(new { lyricKey = m["key"], lyricText = ReadLyric(m["key"]) });
+            break;
         case "lyrics":
             lock (dbLock) {
                 var library = ReadDb();
@@ -490,6 +500,24 @@ partial class Player : Form
             }
             Post(new { notice = m["mode"] == "rename" ? "已更新藝人名稱" :
                 m["mode"] == "artist" ? "已刪除藝人，專輯和音源均已保留" : "已刪除藝人及專輯，音源已移至資源回收筒" });
+            break;
+        case "orderAlbums":
+            lock (dbLock) {
+                var catalog = ReadDb();
+                var idsOrdered = Json.Deserialize<string[]>(m["ids"]);
+                var byKey = catalog.albums.ToDictionary(x=>x.id);
+                if (idsOrdered.Length != byKey.Count || !new HashSet<string>(idsOrdered).SetEquals(byKey.Keys))
+                    throw new IOException("專輯清單已變更，請重新掃描");
+                catalog.albums = idsOrdered.Select(key=>byKey[key]).ToList();
+                WriteDb(catalog,true);
+            }
+            await RefreshLibrary();
+            break;
+        case "editAlbum":
+            if (busy) throw new Exception("請先等候下載完成");
+            EditAlbum(m["id"], m.ContainsKey("title") ? m["title"] : null,
+                      m.ContainsKey("order") ? Json.Deserialize<string[]>(m["order"]) : null);
+            await RefreshLibrary();
             break;
         case "deleteAlbum":
             if (busy)

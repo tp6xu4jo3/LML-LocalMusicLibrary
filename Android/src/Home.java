@@ -21,6 +21,7 @@ public class Home extends Activity {
   SharedPreferences prefs;
   WebView web;
   ValueCallback<Uri[]> picker;
+  String pendingLyricsExport;
 
   void focus(boolean on) {
     WindowInsetsController ctl = getWindow().getInsetsController();
@@ -45,6 +46,7 @@ public class Home extends Activity {
           downloader.run();
           result = "下載完成，共 " + downloader.count + " 首";
         } else {
+          if (request.optBoolean("demo")) runOnUiThread(() -> js("demoProgress(0)"));
           new Imports(this, target).run(request, files);
           target.save();
         }
@@ -60,7 +62,10 @@ public class Home extends Activity {
           if (youtube) js(
             "downloadProgress(" + JSONObject.quote(note) + ",true," + note.startsWith("下載完成") + ")"
           );
-          else message(note);
+          else if (request.optBoolean("demo")) {
+            if (note.startsWith("已加入")) js("demoProgress(100)");
+            else js("demoProgress(-1," + JSONObject.quote(note) + ")");
+          } else message(note);
           reload();
         }
       });
@@ -109,6 +114,7 @@ public class Home extends Activity {
     setContentView(container);
     WebSettings s = web.getSettings();
     s.setJavaScriptEnabled(true);
+    s.setDomStorageEnabled(true);
     s.setAllowFileAccess(false);
     s.setAllowContentAccess(false);
     s.setBlockNetworkLoads(true);
@@ -379,6 +385,10 @@ public class Home extends Activity {
   }
 
   void change(Change fn) {
+    change(fn, null);
+  }
+
+  void change(Change fn, Change afterSave) {
     if (saving) return;
     saving = true;
     generation++;
@@ -389,6 +399,7 @@ public class Home extends Activity {
       try {
         fn.apply();
         lib.save();
+        if (afterSave != null) afterSave.apply();
       } catch (Exception e) {
         error = "未能儲存。" + e.getMessage();
       }
@@ -427,6 +438,17 @@ public class Home extends Activity {
     }
     if (result != RESULT_OK || data == null) return;
     Uri u = data.getData();
+    if (req == 3) {
+      String value = pendingLyricsExport;
+      pendingLyricsExport = null;
+      if (value == null || u == null) return;
+      try (OutputStream out = getContentResolver().openOutputStream(u, "wt")) {
+        if (out == null) throw new IOException("無法開啟檔案");
+        out.write(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        message("已匯出 LRC 歌詞");
+      } catch (Exception e) { message("匯出失敗：" + e.getMessage()); }
+      return;
+    }
     if (req == 1) {
       try {
         if (!musicTree(u)) {
@@ -526,6 +548,24 @@ public class Home extends Activity {
       case "download":
         download(data, null);
         break;
+      case "exportLyrics":
+        pendingLyricsExport = data.getString("value");
+        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+          .setType("text/plain").putExtra(Intent.EXTRA_TITLE, data.optString("name", "lyrics.lrc").replaceAll("[/\\\\]", "_")), 3);
+        break;
+      case "readLyrics": {
+        final String lyricKey = data.getString("key");
+        Library source = library;
+        io.execute(() -> {
+          try {
+            String text = source.readLyrics(lyricKey);
+            runOnUiThread(() -> js("Lyrics.loaded(" + JSONObject.quote(lyricKey) + "," + JSONObject.quote(text) + ")"));
+          } catch (Exception failure) {
+            runOnUiThread(() -> message("無法讀取歌詞"));
+          }
+        });
+        break;
+      }
       case "lyrics":
         change(() -> library.tracks.get(data.getString("id")).put("lyrics", data.getString("value")));
         break;
@@ -564,6 +604,12 @@ public class Home extends Activity {
         break;
       case "preset":
         change(() -> preset(data));
+        break;
+      case "deleteRecords":
+        // Commit the index before deleting files. Never delete a path still referenced by another track.
+        Library deleting = library;
+        ArrayList<String> removedPaths = new ArrayList<>();
+        change(() -> deleting.detachRecords(data, removedPaths), () -> deleting.deleteUnreferenced(removedPaths));
         break;
       case "save":
         change(() -> {

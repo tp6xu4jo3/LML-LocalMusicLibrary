@@ -1,6 +1,5 @@
 'use strict'
 function dialog(title, body) {
-  closeMenu()
   modal.innerHTML = heading(title, btn('dismiss', 'x', '關閉', 'round')) + body
   modal.querySelectorAll('.songChoices,.batchFields,.albumImpact,details').forEach((el) => overlayScroll(el))
   if (!modal.open) modal.showModal()

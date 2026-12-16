@@ -191,6 +191,21 @@ partial class Player
         }
         return name;
     }
+    static string CopyLyrics(Device d, string value, bool toPhone)
+    {
+        if (!LyricRef(value)) return toPhone ? value : StoreLyric(value);
+        var path = "Lyrics/" + value.Substring(7) + ".json";
+        if (toPhone)
+        {
+            var text = ReadLyric(value);
+            if (!d.files.Keys.Any(k => Regex.IsMatch(k, @"^State/installed-[1-9][0-9]+[.]txt$"))) return text;
+            if (!d.files.ContainsKey(path)) d.Send(path, Encoding.UTF8.GetBytes(text));
+        }
+        if (!d.files.ContainsKey(path) || d.files[path] > 16000000) throw new IOException("手機歌詞檔案無效");
+        var data = d.Read(path);
+        if ("sha256:" + Digest(data) != value) throw new IOException("手機歌詞驗證失敗");
+        return toPhone ? value : StoreLyric(Encoding.UTF8.GetString(data));
+    }
     static void Merge(Device d, Snapshot source, Snapshot target, Selection selection, bool toPhone,
                       Action<string> report)
     {
@@ -218,7 +233,7 @@ partial class Player
             if (existing != null && !selection.tracks.Contains(original))
             {
                 if (!String.IsNullOrEmpty(t.lyrics) && (String.IsNullOrEmpty(existing.lyrics) || src.modified > dest.modified))
-                    existing.lyrics = t.lyrics;
+                    existing.lyrics = CopyLyrics(d,t.lyrics,toPhone);
                 continue;
             }
             if (existing == null)
@@ -258,10 +273,16 @@ partial class Player
             }
             existing.title = t.title;
             existing.artist = t.artist;
-            existing.lyrics = t.lyrics;
+            existing.lyrics = CopyLyrics(d,t.lyrics,toPhone);
             existing.cover = cover(t.cover);
-            if (!String.IsNullOrEmpty(t.artist) && src.artistCovers.ContainsKey(t.artist))
-                dest.artistCovers[t.artist] = cover(src.artistCovers[t.artist]);
+            if (!String.IsNullOrEmpty(t.artist))
+            {
+                string artistCover;
+                if (src.artistCovers.TryGetValue(t.artist, out artistCover) && !String.IsNullOrEmpty(artistCover))
+                    dest.artistCovers[t.artist] = cover(artistCover);
+                else if (selection.tracks.Contains(original))
+                    dest.artistCovers.Remove(t.artist);
+            }
         }
         foreach (var a in albums)
         {
@@ -355,6 +376,9 @@ partial class Player
         MatchFiles(db, mobile);
         if (m["mode"] == "scan")
         {
+            foreach (var t in mobile.library.tracks)
+                if (!String.IsNullOrEmpty(t.lyrics) && !LyricRef(t.lyrics))
+                    t.lyrics = "sha256:" + Digest(Encoding.UTF8.GetBytes(t.lyrics));
             publish(new { exchange = new { token, pc = db, phone = mobile.library } });
             return;
         }

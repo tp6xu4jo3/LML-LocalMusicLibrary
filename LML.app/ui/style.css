@@ -955,46 +955,23 @@ dialog .row .sub {
   transform: scale(1.05);
   box-shadow: 0 0 0 2px var(--accent);
 }
-.flyout {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  padding: 5px;
-  width: 194px;
-  max-width: calc(100vw - 20px);
-  max-height: calc(100vh - 20px);
-  overflow: auto;
-  border: 1px solid #ffffff20;
-  border-radius: 13px;
-  color: #eee;
-  background: #202228f7;
-  box-shadow: 0 12px 36px #0009;
-  backdrop-filter: blur(18px);
-  gap: 1px;
+.actionMenu {
+  display:grid;
+  gap:4px;
 }
-.flyout:not(:popover-open) {
-  display: none;
+.actionMenu .choice {
+  width:100%;
+  justify-content:flex-start;
+  padding:12px 14px;
+  text-align:left;
+  border-radius:10px;
+  background:#ffffff06;
 }
-.flyout:popover-open {
-  animation: appear 0.13s ease-out;
-}
-@keyframes appear {
-  from {
-    opacity: 0;
-    transform: translateY(3px);
-  }
-}
-.flyout button {
-  padding: 10px 12px;
-  font-size: 13px;
-}
-.flyout .danger {
-  border-top: 1px solid #ffffff14;
-}
-.dots[aria-expanded='true'] {
-  color: var(--accent);
-  background: #ffffff12;
-}
+.actionMenu .choice:hover {background:#ffffff12}
+.actionMenu .danger {color:#ff858d;background:#ff60600c}
+.albums > .pinCard { flex:0 0 calc((100% - 4 * clamp(16px, 1.8vw, 32px)) / 5); }
+.artists > .pinCard { flex:0 0 124px; }
+.album img, .list img { -webkit-user-drag:none; }
 .artistNote {
   margin: -7px 0 15px;
   font-size: 12px;
@@ -1555,7 +1532,6 @@ dialog details {
 }
 main,
 dialog,
-.flyout,
 .songChoices,
 .batchFields,
 .albumImpact,
@@ -1841,7 +1817,7 @@ dialog:has(#exchange) .heading {
   min-height: 0;
   overflow: hidden;
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto auto 24%;
+  grid-template-rows: auto auto minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
 }
@@ -1870,36 +1846,15 @@ dialog:has(#exchange) .heading {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.panes .chosen,
-.enqueue {
-  color: var(--accent);
-}
-.enqueue {
-  padding: 8px;
-  background: #ffffff09;
-  border-radius: 9px;
-}
-.enqueue:disabled {
-  opacity: 0.4;
-}
+.panes .chosen { color:var(--accent) }
 #exchange #transfer {
-  width: 100px;
-  min-width: 0;
-  max-width: 100px;
-  height: 46px;
-  padding: 0;
-  position: absolute;
-  left: 50%;
-  bottom: 10%;
-  transform: translate(-50%, 50%);
-  border: 4px solid #191b21;
+  align-self:center;
+  max-width:100%;
+  min-height:44px;
+  padding:10px 24px;
 }
-.waiting {
-  margin-right: 52px;
-}
-.panes > section + section .waiting {
-  margin: 0 0 0 52px;
-}
+#exchange #transfer:disabled { opacity:.55 }
+#exchange #syncEstimate {text-align:center;font-size:13px}
 .resolution {
   position: absolute;
   inset: 0;
@@ -1999,7 +1954,8 @@ dialog:has(#exchange) .heading {
 }
 .lineEditor article div {
   display: grid;
-  grid-template-columns: 85px 1fr;
+  grid-template-columns: 32px minmax(65px,85px) minmax(0,1fr);
+  align-items:center;
   gap: 10px;
 }
 .lineEditor article input {
@@ -2018,10 +1974,10 @@ dialog:has(#exchange) .heading {
   background: var(--accent);
   width: auto;
 }
-.lineEditor nav button[title='匯入 TXT'] svg {
+.lineEditor nav button[title='匯入 TXT / LRC'] svg {
   transform: rotate(180deg);
 }
-.lineEditor article input:first-child {
+.lineEditor article input:nth-child(2) {
   color: var(--accent);
   font-variant-numeric: tabular-nums;
 }
@@ -2081,3 +2037,42 @@ body.swapping::after {
 .catalog .artists button {width:100%}
 #exchange .chooseNew {float:right; color:var(--accent); font-size:14px}
 #exchange .diff button:disabled {opacity:.55;cursor:default}
+
+/* Lyrics editor follows the existing slim translucent scroll treatment. */
+.lineEditor article {
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff24 transparent;
+}
+.lineEditor article::-webkit-scrollbar { width: 6px; }
+.lineEditor article::-webkit-scrollbar-thumb { background: #ffffff24; border-radius: 8px; }
+.lineEditor article::-webkit-scrollbar-track { background: transparent; }
+
+/* Shared home pin controls and responsive action rows. */
+.headingTools { display:flex; align-items:center; flex-wrap:wrap; justify-content:flex-end; gap:6px; }
+.heading { min-width:0; gap:8px; flex-wrap:wrap; }
+.actions { flex-wrap:wrap; min-width:0; }
+.pinCard { position:relative; min-width:0; }
+.pinCard > :first-child { width:100%; }
+.pinPick { position:absolute; right:6px; top:6px; z-index:2; background:#12171deb; border:1px solid #ffffff35; border-radius:50%; width:34px; height:34px; }
+.pinPick.chosen,.pinControl.chosen { color:var(--accent); border-color:var(--accent); background:#18302e; }
+.homeLists { display:grid; gap:8px; }
+
+.lineEditor article .stampRow { width:30px; height:36px; }
+.lineEditor nav { min-height:0; }
+@media(max-width:360px) { .headingTools { gap:3px; } .lineEditor article { padding-inline:8px; } .lineEditor article div { gap:5px; grid-template-columns:28px 65px minmax(0,1fr); } }
+
+/* Shared progress, conflict and startup components. */
+progress { width:100%; height:8px; accent-color:var(--accent); }
+#downloadProgressBar[hidden] { display:none; }
+.startupSplash { position:fixed;inset:0;background:#000;z-index:120;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:22px;padding:24px; }
+.startupSplash .brand { margin:0; }
+.startupSplash progress { width:min(300px,80vw); }
+.startupSplash p { color:var(--muted);text-align:center; }
+.syncItem summary { list-style:none; display:flex; }
+.syncItem summary::marker { content:''; }
+.syncItem summary::before { content:'›';color:var(--muted);align-self:center; }
+.syncItem summary button { flex:1; min-width:0; }
+.syncItem p { margin:4px 8px 10px; color:var(--muted);font-size:12px; }
+#exchange .diff { min-height:0; }
+#exchange #syncEstimate { color:var(--muted); }
+@media(max-width:700px){#exchange .panes{grid-template-columns:1fr;grid-template-rows:repeat(2,minmax(0,1fr));}#exchange p{font-size:12px;}}

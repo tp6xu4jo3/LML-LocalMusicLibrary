@@ -1,0 +1,23 @@
+name: LML
+targets:
+  LML:
+    type: application
+    platform: iOS
+    deploymentTarget: '16.0'
+    sources:
+      - Player.swift
+      - path: Web
+        type: folder
+        buildPhase: resources
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: local.lml.player
+      MARKETING_VERSION: 2.1.0
+      CURRENT_PROJECT_VERSION: 10
+      SWIFT_VERSION: '5.0'
+    info:
+      path: Info.plist
+      properties:
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]
+        CFBundleShortVersionString: '2.1.0'
+        CFBundleVersion: '10'

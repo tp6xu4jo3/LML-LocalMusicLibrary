@@ -17,7 +17,14 @@ window.previewHost = (() => {
   async function postMessage(m) {
     switch (m.cmd) {
       case 'scan': {
-        const record = await fetch('sample/album.json').then((r) => r.json())
+        if(db){show();return}
+        const splash=document.createElement('section')
+        splash.className='startupSplash'
+        splash.innerHTML=document.querySelector('.brand').outerHTML+'<progress max="100"></progress>'
+        document.body.append(splash)
+        let record
+        try { record = await fetch('sample/album.json').then(r=>{if(!r.ok)throw Error('載入失敗');return r.json()}) }
+        finally {splash.remove()}
         const tracks = record.tracks.map((t, i) => ({ ...t, cover: 'track' + i, name: t.title }))
         tracks.forEach((t, i) => art.set(t.cover, design(i % 6)))
         art.set('album', design(4))
@@ -65,8 +72,10 @@ window.previewHost = (() => {
             },
           },
         })
-      case 'download':
-        return emit({ failure: '預覽版僅展示下載介面' })
+      case 'download': {
+        for(let i=1;i<=3;i++){emit({status:'模擬下載',position:i,total:3});await new Promise(r=>setTimeout(r,350))}
+        return emit({done:true,results:[],notice:'模擬下載完成，未下載實際音檔'})
+      }
       case 'mini':
         return emit({ mini: mini.hidden })
       case 'max':
@@ -79,6 +88,15 @@ window.previewHost = (() => {
       case 'deleteSource':
         remove([m.id])
         break
+      case 'orderAlbums':
+        db.albums=JSON.parse(m.ids).map(id=>db.albums.find(a=>a.id===id))
+        break
+      case 'editAlbum': {
+        const album = db.albums.find(a => a.id === m.id)
+        if (m.title) album.title = m.title
+        if (m.order) album.entries = JSON.parse(m.order).map((trackId, i) => ({ trackId, number: i + 1 }))
+        break
+      }
       case 'deleteAlbum':
         db.albums = db.albums.filter((a) => a.id !== m.id)
         if (m.mode === 'sources') remove(JSON.parse(m.tracks))

@@ -52,6 +52,15 @@ function action(a, i, anchor) {
       render()
       $('.soloFilter').focus({ preventScroll: true })
       break
+    case 'pinMode':
+      homePins.start(anchor.dataset.v)
+      render()
+      break
+    case 'pinConfirm':
+      homePins.commit()
+      render()
+      break
+    case 'allLists':
     case 'allAlbums':
     case 'allArtists':
     case 'allSongs':
@@ -246,6 +255,17 @@ function action(a, i, anchor) {
     case 'songMore':
       songMenu(i, anchor)
       break
+    case 'songArtist': {
+      const n = artists.findIndex(x => x.name === songs[i]?.artist)
+      if (n >= 0) go('artist',artists[n].name)
+      break
+    }
+    case 'songAlbum': {
+      const matches = albums.filter(x => x.entries.some(e => e.trackId === songs[i]?.file))
+      if (matches.length === 1) go('album',albums.indexOf(matches[0]))
+      else if (matches.length) dialog('跳轉到專輯','<div class="menuItems">'+matches.map(x=>'<button data-a="album" data-v="'+albums.indexOf(x)+'">'+esc(x.title)+'</button>').join('')+'</div>')
+      break
+    }
     case 'songCover':
       coverEditor('song', songs[i].file, songs[i].title, songArt(songs[i]))
       break
@@ -339,6 +359,7 @@ function action(a, i, anchor) {
         options(
           albums[selected].title,
           [
+            ['renameAlbum', '更改專輯名稱'],
             ['cover', '更換專輯封面'],
             ['askAlbum', '刪除專輯', '', true],
           ],
@@ -354,6 +375,21 @@ function action(a, i, anchor) {
           anchor,
         )
       break
+    case 'renameAlbum': {
+      if (busy || route !== 'album') break
+      const album = albums[selected]
+      dialog('更改專輯名稱',
+        '<label>專輯名稱<input id="albumName" maxlength="160" value="' +
+        esc(album.title) + '"></label><button class="pill" id="renameAlbumSave">儲存</button>')
+      $('#renameAlbumSave').onclick = () => {
+        const title = $('#albumName').value.trim()
+        if (!title) return $('#albumName').focus()
+        modal.close()
+        send('editAlbum', { id: album.id, title })
+      }
+      $('#albumName').select()
+      break
+    }
     case 'cover':
       coverEditor('album', albums[selected].id, albums[selected].title, albums[selected].image)
       break
@@ -368,7 +404,13 @@ function action(a, i, anchor) {
       break
     case 'phone':
       if (busy) return toast('請先等待下載完成')
+      dialog('手機裝置','<div class="menuItems"><button data-a="syncLibrary">同步曲庫</button><button data-a="updatePhone">更新手機 App</button></div>')
+      break
+    case 'syncLibrary':
       syncPhone('scan')
+      break
+    case 'updatePhone':
+      syncPhone('update')
       break
     case 'download':
       downloads()
@@ -378,81 +420,12 @@ function action(a, i, anchor) {
       break
   }
 }
-const flyout = document.createElement('section')
-flyout.className = 'menuItems flyout'
-flyout.setAttribute('popover', 'manual')
-flyout.setAttribute('role', 'menu')
-let menuOwner = null
-function closeMenu(restore = false) {
-  if (!menuOwner) return
-  const owner = menuOwner
-  menuOwner = null
-  owner.setAttribute('aria-expanded', 'false')
-  if (flyout.matches(':popover-open')) flyout.hidePopover()
-  flyout.remove()
-  if (restore && owner.isConnected) owner.focus({ preventScroll: true })
+function options(title, items) {
+  const rows=items.filter(Boolean).map(([action,name,value='',danger=false])=>({action,name,value,danger}))
+  dialog(title,actionMenu(rows,({action,name,value},style)=>
+    '<button class="'+style+'" data-a="'+action+'" data-v="'+esc(String(value))+'">'+esc(name)+'</button>'))
 }
-function options(title, items, anchor) {
-  const owner = anchor || $('[data-a="more"]')
-  if (!owner) return
-  if (menuOwner === owner) {
-    closeMenu()
-    return
-  }
-  closeMenu()
-  menuOwner = owner
-  owner.setAttribute('aria-expanded', 'true')
-  flyout.setAttribute('aria-label', title)
-  flyout.innerHTML = items
-    .filter(Boolean)
-    .map(
-      ([a, label, i = '', danger = false]) =>
-        '<button role="menuitem" class="' +
-        (danger ? 'danger' : '') +
-        '" data-a="' +
-        a +
-        '" data-v="' +
-        i +
-        '">' +
-        label +
-        '</button>',
-    )
-    .join('')
-  ;(modal.open ? modal : document.body).append(flyout)
-  flyout.showPopover()
-  const rect = owner.getBoundingClientRect(),
-    gap = 7,
-    margin = 10
-  const w = flyout.offsetWidth,
-    h = flyout.offsetHeight
-  const below = innerHeight - rect.bottom - gap - margin,
-    above = rect.top - gap - margin
-  const top = below >= h || below >= above ? rect.bottom + gap : rect.top - h - gap
-  const left = rect.right - w >= margin ? rect.right - w : rect.left
-  flyout.style.left = Math.max(margin, Math.min(left, innerWidth - w - margin)) + 'px'
-  flyout.style.top = Math.max(margin, Math.min(top, innerHeight - h - margin)) + 'px'
-  if (owner.matches(':focus-visible')) flyout.firstElementChild.focus({ preventScroll: true })
-}
-document.addEventListener(
-  'pointerdown',
-  (e) => {
-    if (!flyout.contains(e.target) && !menuOwner?.contains(e.target)) closeMenu()
-  },
-  true,
-)
-document.addEventListener(
-  'scroll',
-  (e) => {
-    if (!flyout.contains(e.target)) closeMenu()
-  },
-  true,
-)
-window.addEventListener('resize', () => closeMenu())
-window.addEventListener('blur', () => closeMenu())
-modal.addEventListener('close', () => {
-  if (modal.contains(flyout)) closeMenu()
-})
-function songMenu(i, anchor) {
+function songMenu(i, anchor, jump = true) {
   const song = songs[i]
   options(
     song.title,
@@ -460,6 +433,8 @@ function songMenu(i, anchor) {
       ['add', '加入播放清單', i],
       ['editSong', '編輯歌名與藝人', i],
       ['songCover', '更換歌曲封面', i],
+      jump && artists.some(x=>x.name===song.artist) && ['songArtist','跳轉到藝人',i],
+      jump && albums.some(x=>x.entries.some(e=>e.trackId===song.file)) && ['songAlbum','跳轉到專輯',i],
       route === 'list' && lists[selected]?.files.includes(song.file) && ['unlink', '從這份播放清單移除', i],
       ['askDelete', '刪除音源', i, true],
     ],
@@ -508,7 +483,7 @@ function artistDialog(artist, rename) {
   const removeLabel = records.length ? '刪除藝人、專輯及音源' : '刪除藝人及音源'
   const content = rename
     ? '<label>新藝人名稱<input id="artistName" maxlength="120" autocomplete="off"></label>' +
-      '<small class="artistNote">同步更新歌曲與專輯的藝人名稱，並保留藝人封面。</small>'
+      '<small class="artistNote">同步更新歌曲與專輯的藝人名稱。同名藝人將合併，優先保留既有藝人封面。</small>'
     : '<label class="albumOption"><input type="radio" name="artistMode" value="artist" checked>' +
       '<span><strong>只刪除藝人</strong><small>移除藝人頁面和藝人封面，清除這位藝人的署名。保留專輯、音源和播放清單。</small></span></label>' +
       '<label class="albumOption"><input type="radio" name="artistMode" value="sources"' +
@@ -560,11 +535,6 @@ function artistDialog(artist, rename) {
     const name = input?.value.trim() || ''
     if (rename && !name) return input.focus()
     if (rename && name === artist) return modal.close()
-    if (rename && artists.some((a) => a.name === name)) {
-      input.setCustomValidity('已有同名藝人，請使用其他名稱')
-      input.oninput = () => input.setCustomValidity('')
-      return input.reportValidity()
-    }
     if (mode === 'sources' && missing) return
     if (mode === 'sources' && ids.has(current?.file)) {
       audio.pause()
@@ -652,12 +622,12 @@ function askDelete(i) {
   )
 }
 function reorderDrag(e) {
-  if (choosing || e.button !== 0 || busy || modal.open || e.target.closest('.artistLink,.dots,.sub')) return
-  const row = e.target.closest('.sortTracks>.row,.sortLists>.list')
+  if (homePins.active() || choosing || e.button !== 0 || busy || modal.open || e.target.closest('.artistLink,.dots,.sub')) return
+  const row = e.target.closest(sortableRows)
   if (!row) return
   const parent = row.parentElement,
-    isList = parent.classList.contains('sortLists'),
-    from = +row.dataset.v
+    isList = parent.matches('.sortLists,.homeLists'),
+    from = [...parent.children].indexOf(row)
   const d = (drag = {
     row,
     parent,
@@ -674,6 +644,7 @@ function reorderDrag(e) {
     parent.setPointerCapture(e.pointerId)
     row.classList.add('grabbing')
     const box = row.getBoundingClientRect()
+    d.left = d.x - box.left
     d.offset = e.clientY - box.top
     d.ghost = row.cloneNode(true)
     d.ghost.classList.add('ghost')
@@ -681,16 +652,7 @@ function reorderDrag(e) {
     document.body.append(d.ghost)
     function move() {
       if (d !== drag) return
-      const main = $('main'),
-        area = main.getBoundingClientRect()
-      if (d.y < area.top + 45) main.scrollTop -= 9
-      else if (d.y > area.bottom - 45) main.scrollTop += 9
-      d.ghost.style.top = d.y - d.offset + 'px'
-      const before = [...parent.children].find((el) => {
-        const b = el.getBoundingClientRect()
-        return el !== row && b.top + b.height / 2 > d.y
-      })
-      if (row.nextElementSibling !== (before || null)) parent.insertBefore(row, before || null)
+      moveSortingItem(d, $('main'))
       requestAnimationFrame(move)
     }
     move()
@@ -707,14 +669,25 @@ function finishDrag(e, cancel = false) {
   d.row.classList.remove('grabbing')
   const to = [...d.parent.children].indexOf(d.row)
   if (!cancel && to >= 0 && to !== d.from) {
-    if (d.isList) lists.splice(to, 0, lists.splice(d.from, 1)[0])
-    else {
-      const list = lists[selected],
-        order = [...d.parent.children].map((el) => el.dataset.file)
+    if (d.row.classList.contains('album')) {
+      const ordered=orderedCards(d,albums,'albums',v=>albums[+v])
+      send('orderAlbums',{ids:JSON.stringify(ordered.map(a=>a.id).reverse())})
+    } else if (d.isList) {
+      lists=orderedCards(d,lists,'playlists',v=>lists[+v])
+      save()
+    } else {
+      const order = [...d.parent.children].map((el) => el.dataset.file)
       let n = 0
-      list.files = list.files.map((f) => (order.includes(f) ? order[n++] : f))
+      if (route === 'album') {
+        const album = albums[selected]
+        const fullOrder = album.entries.map(e => order.includes(e.trackId) ? order[n++] : e.trackId)
+        send('editAlbum', { id: album.id, order: JSON.stringify(fullOrder) })
+      } else if (route === 'list') {
+        const list = lists[selected]
+        list.files = list.files.map((f) => (order.includes(f) ? order[n++] : f))
+        save()
+      }
     }
-    save()
   }
   render()
 }
@@ -722,6 +695,7 @@ document.addEventListener('pointerdown', reorderDrag)
 document.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.pointer) return
   if (drag.active) {
+    drag.x = e.clientX
     drag.y = e.clientY
     return
   }
@@ -736,17 +710,22 @@ document.onclick = (e) => {
     return
   }
   if (performance.now() < blockClick) return
+  const pin = e.target.closest('.pinCard')
+  if (pin && homePins.active()) {
+    if (!homePins.toggle(pin.dataset.pinId)) toast('最多釘選三個')
+    render()
+    return
+  }
   const row = e.target.closest('#page .row[data-file]')
   if (choosing && row) {
     const id = row.dataset.file
     if (checkedTracks.has(id)) checkedTracks.delete(id)
     else checkedTracks.add(id)
-    closeMenu()
     syncSelection()
     return
   }
   const el = e.target.closest('[data-a]')
-  if (el && flyout.contains(el)) closeMenu()
+  if (el?.closest('.actionMenu')) modal.close()
   if (el) action(el.dataset.a, +el.dataset.v, el)
 }
 $('.brand').onclick = () => go('home')
@@ -767,22 +746,6 @@ document.onkeydown = (e) => {
       if (!e.repeat) action('toggle')
     }
     return
-  }
-  if (menuOwner) {
-    if (e.key === 'Tab') {
-      closeMenu()
-      return
-    }
-    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-      e.preventDefault()
-      const buttons = [...flyout.querySelectorAll('button')],
-        i = buttons.indexOf(document.activeElement)
-      buttons[(i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus({
-        preventScroll: true,
-      })
-      return
-    }
-    if (e.code === 'Space' || e.key === 'Enter') return
   }
   if (choosing && !modal.open && e.target.matches('.row input') && e.code === 'Space') {
     e.preventDefault()

@@ -58,6 +58,11 @@ final class Imports {
     JSONArray entries = new JSONArray();
     Set<String> added = new HashSet<>();
     for (int i = 0; i < count; i++) {
+      if (demo && context instanceof Home) {
+        final int percent = 100 * i / Math.max(1, count);
+        Home activity = (Home) context;
+        activity.runOnUiThread(() -> activity.js("demoProgress(" + percent + ")"));
+      }
       JSONObject sample = demo ? songs.getJSONObject(i) : null;
       Uri uri = local != null
         ? local.get(i)

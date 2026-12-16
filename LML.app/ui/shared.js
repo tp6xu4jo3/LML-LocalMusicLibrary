@@ -1,6 +1,8 @@
 'use strict'
 const paths = {
-  lyrics: 'M4 5h16M4 10h12M4 15h7M4 20h5M18 19V9l4 2M18 19a3 2 0 1 1-6 0 3 2 0 1 1 6 0',
+  pin: 'M15 3l6 6-4 1-3 5-5-5 5-3zM9 15l-6 6',
+  stopwatch: 'M12 7a7 7 0 1 0 0 14 7 7 0 0 0 0-14M9 3h6M12 3v4M12 10v4l3 2',
+  lyrics: 'M3 5h18M3 12h10M3 19h10M19 18v-7l3 2M19 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   pencil: 'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4',
   phone: 'M3 10a9 9 0 0 1 15-5l3 3m0-6v6h-6M21 14a9 9 0 0 1-15 5l-3-3m0 6v-6h6',
   check: 'M5.5 12.5l4.25 4.25L18.5 8',
@@ -341,4 +343,93 @@ function drawLibraryWave(g, w, h, dt, ms) {
   g.fillStyle = fade
   g.fillRect(0, 0, w, h)
   g.restore()
+}
+
+// Shared product rules for home pinning and collection search. Pins are device-local preferences.
+const homePins = (() => {
+  const key = 'lml.homePins.v1'
+  let stored
+  try { stored = JSON.parse(localStorage.getItem(key)) || {} } catch { stored = {} }
+  let active = '', draft = []
+  const get = kind => Array.isArray(stored[kind]) ? stored[kind].slice(0, 3) : []
+  const persist = () => { try { localStorage.setItem(key, JSON.stringify(stored)) } catch {} }
+  return {
+    active: () => active,
+    start(kind) { active = active === kind ? '' : kind; draft = active ? get(kind) : [] },
+    cancel() { active = ''; draft = [] },
+    toggle(id) {
+      if (draft.includes(id)) draft = draft.filter(x => x !== id)
+      else if (draft.length < 3) draft.push(id)
+      else return false
+      return true
+    },
+    commit() { if (active) { stored[active] = draft.slice(); persist() }; this.cancel() },
+    renameArtist(old, next) {
+      stored.artists = [...new Set(get('artists').map(x => x === old ? next : x))].filter(Boolean)
+      persist()
+    },
+    reorder(kind,records) {
+      const pins=get(kind)
+      stored[kind]=records.map(x=>x.id).filter(id=>pins.includes(id))
+      persist()
+      return records
+    },
+    order(kind, records, id) {
+      const pinned = get(kind)
+      return [...records.filter(x => pinned.includes(id(x))).sort((a,b) => pinned.indexOf(id(a))-pinned.indexOf(id(b))),
+        ...records.filter(x => !pinned.includes(id(x)))]
+    },
+    controls(kind) {
+      return btn('pinMode','pin','釘選（最多三個）','round pinControl' + (active === kind ? ' chosen' : ''),kind) +
+        (active === kind ? btn('pinConfirm','check','確認釘選','round pinControl',kind) : '')
+    },
+    mark(kind, id, html) {
+      if (active !== kind) return html
+      return '<div class="pinCard" data-pin-id="' + esc(id) + '">' + html +
+        '<button type="button" class="pinPick' + (draft.includes(id) ? ' chosen' : '') + '" aria-pressed="' +
+        draft.includes(id) + '" aria-label="選取釘選">' + icon(draft.includes(id) ? 'check' : 'pin') + '</button></div>'
+    }
+  }
+})()
+const matchesQuery = (q, ...fields) => fields.some(v => String(v ?? '').toLocaleLowerCase().includes(q.toLocaleLowerCase()))
+
+// The hosts supply callbacks; presentation and action order are shared.
+function actionMenu(items, emit) {
+  const rank = name => /永久|刪除|確定移除/.test(name) ? 5 :
+    /移出|移除/.test(name) ? 4 : /封面|本機選擇/.test(name) ? 3 :
+    /更改|命名|編輯/.test(name) ? 2 : /跳轉/.test(name) ? 1 : 0
+  return '<div class="actionMenu">' + items.filter(Boolean)
+    .sort((a,b)=>rank(a.name)-rank(b.name))
+    .map(item=>emit(item,item.danger || rank(item.name)===5 ? 'choice danger':'choice')).join('')+'</div>'
+}
+const sortableRows = '.sortTracks>.row,.sortLists>.list,.homeLists>.list,.catalog .albums>.album,.hero + .heading + .albums>.album'
+function moveSortingItem(d, main) {
+  const {parent,row,ghost,x,y} = d
+  const bounds=main.getBoundingClientRect()
+  if(y<bounds.top+45)main.scrollTop-=8
+  if(y>bounds.bottom-45)main.scrollTop+=8
+  ghost.style.top=y-d.offset+'px'
+  if(row.classList.contains('album')){
+    ghost.style.left=x-d.left+'px'
+    const box=parent.getBoundingClientRect()
+    if(x<box.left+32)parent.scrollLeft-=8
+    if(x>box.right-32)parent.scrollLeft+=8
+    const target=[...parent.children].find(el=>{
+      const b=el.getBoundingClientRect()
+      return x>=b.left && x<b.right && y>=b.top && y<b.bottom
+    })
+    if(target && target!==row)parent.insertBefore(row,row.compareDocumentPosition(target)&4 ? target.nextSibling : target)
+  }else{
+    const before=[...parent.children].find(el=>{
+      const b=el.getBoundingClientRect()
+      return el!==row && b.top+b.height/2>y
+    })||null
+    if(row.nextElementSibling!==before)parent.insertBefore(row,before)
+  }
+}
+function orderedCards(d, records, kind, resolve){
+  const ordered=[...d.parent.children].map(el=>resolve(el.dataset.v))
+  if(ordered.length!==records.length || new Set(ordered).size!==records.length || ordered.some(x=>!x))return records
+  if(d.parent.closest('.catalog,.sortLists'))return ordered
+  return homePins.reorder(kind,ordered)
 }
