@@ -1,3 +1,9 @@
 Web/
 LML.xcodeproj/
 Info.plist
+Python.xcframework/
+packages/
+build/
+Payload/
+*.ipa
+__pycache__/

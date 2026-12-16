@@ -1,0 +1,24 @@
+name: iOS IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['iOS/**', 'Storage/**', '.github/workflows/ios.yml', 'Android/ui/**', 'LML.app/ui/**']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build iPhone application
+        working-directory: iOS
+        run: bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LML-iOS
+          path: iOS/LML.ipa
+          if-no-files-found: error

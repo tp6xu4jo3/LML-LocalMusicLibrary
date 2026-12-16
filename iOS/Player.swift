@@ -14,6 +14,8 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     private var current = "", random = false, loop = 0
     private let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     private var index: URL { root.appendingPathComponent("library.json") }
+    private var catalog: Catalog!
+    let downloads = Downloads()
     private var db: Record = ["tracks": [Record](), "albums": [Record](), "playlists": [Record](), "singles": [String](), "artistCovers": [String:String]()]
     private var tracks: [Record] { db["tracks"] as? [Record] ?? [] }
     private var ready = false
@@ -49,9 +51,13 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         do {
-            if FileManager.default.fileExists(atPath:index.path) {
+            catalog = try Catalog(root)
+            if let existing = try catalog.load() {
+                db = existing
+            } else if FileManager.default.fileExists(atPath:index.path) {
                 guard let saved = try JSONSerialization.jsonObject(with:Data(contentsOf:index)) as? Record,
                       saved["tracks"] is [Record] else { throw CocoaError(.fileReadCorruptFile) }
+                try catalog.save(saved)
                 db = saved
             }
             ready = true
@@ -59,7 +65,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         } catch { call("toast",["無法讀取曲庫"]) }
     }
     private func save(_ next: Record) throws {
-        try JSONSerialization.data(withJSONObject:next).write(to:index,options:.atomic)
+        try catalog.save(next)
         db = next
         call("LML.update",[db])
     }
@@ -109,6 +115,11 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         var next=db
         do {
             switch action {
+            case "download":
+                downloads.start(m,root:root,notify:call) { [weak self] result in
+                    guard let self = self else {return}
+                    try self.save(try self.downloads.merge(result,request:m,into:self.db,root:self.root))
+                }
             case "import":
                 let picker=UIDocumentPickerViewController(forOpeningContentTypes:[.audio],asCopy:true)
                 picker.delegate=self

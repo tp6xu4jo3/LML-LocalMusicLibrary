@@ -16,3 +16,6 @@ brand = re.search('<div class="brand".*?</div>', (desktop / "index.html").read_t
 html = (mobile / "index.html").read_text(encoding="utf8").replace("<!--brand-->", brand)
 html = html.replace('<script src="shared.js">','<script src="bridge.js"></script><script src="shared.js">')
 (web / "index.html").write_text(html, encoding="utf8")
+
+for path in (base.parent / 'Storage').glob('*.sql'):
+    copyfile(path, web / path.name)

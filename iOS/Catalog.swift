@@ -1,0 +1,56 @@
+import Foundation
+import SQLite3
+
+final class Catalog {
+    private var handle: OpaquePointer?
+    private let root: URL
+    private let sql = Bundle.main.bundleURL.appendingPathComponent("Web")
+
+    init(_ root: URL) throws {
+        self.root = root
+        try check(sqlite3_open(root.appendingPathComponent("library.sqlite").path, &handle))
+        guard ["0","1"].contains(try scalar("PRAGMA user_version") ?? "") else { throw CocoaError(.fileReadUnsupportedScheme) }
+        try execute(source("catalog"))
+        try execute("CREATE TEMP TABLE incoming(doc TEXT NOT NULL)")
+    }
+    deinit { sqlite3_close(handle) }
+    private func source(_ name: String) throws -> String {
+        try String(contentsOf:sql.appendingPathComponent(name+".sql"),encoding:.utf8)
+    }
+    private func check(_ code:Int32) throws {
+        if code != SQLITE_OK { throw NSError(domain:"LML.SQLite",code:Int(code)) }
+    }
+    private func execute(_ sql:String) throws {
+        try check(sqlite3_exec(handle,sql,nil,nil,nil))
+    }
+    private func scalar(_ sql:String) throws -> String? {
+        var stmt:OpaquePointer?
+        try check(sqlite3_prepare_v2(handle,sql,-1,&stmt,nil))
+        defer {sqlite3_finalize(stmt)}
+        let result=sqlite3_step(stmt)
+        if result == SQLITE_DONE {return nil}
+        guard result == SQLITE_ROW,let value=sqlite3_column_text(stmt,0) else {throw CocoaError(.fileReadCorruptFile)}
+        return String(cString:value)
+    }
+    func load() throws -> [String:Any]? {
+        guard let json=try scalar(source("read")) else {return nil}
+        guard let db=try JSONSerialization.jsonObject(with:Data(json.utf8)) as? [String:Any] else {throw CocoaError(.fileReadCorruptFile)}
+        return db
+    }
+    func save(_ db:[String:Any]) throws {
+        let input=try JSONSerialization.data(withJSONObject:db)
+        try execute("BEGIN IMMEDIATE")
+        do {
+            var stmt:OpaquePointer?
+            try check(sqlite3_prepare_v2(handle,"INSERT INTO incoming VALUES(?)",-1,&stmt,nil))
+            defer {sqlite3_finalize(stmt)}
+            try input.withUnsafeBytes { (buf:UnsafeRawBufferPointer) in
+                try check(sqlite3_bind_text(stmt,1,buf.bindMemory(to:CChar.self).baseAddress,Int32(buf.count),unsafeBitCast(-1,to:sqlite3_destructor_type.self)))
+            }
+            guard sqlite3_step(stmt)==SQLITE_DONE else {throw CocoaError(.fileWriteUnknown)}
+            try execute(source("write"))
+            guard try load() != nil else {throw CocoaError(.fileReadCorruptFile)}
+            try execute("COMMIT")
+        } catch {try? execute("ROLLBACK");throw error}
+    }
+}

@@ -1,14 +1,19 @@
 'use strict'
 const LML = {
   send(action,raw='{}') {window.webkit.messageHandlers.player.postMessage({action,...JSON.parse(raw)})},
-  importAudio(){this.send('import')},
+  importAudio(){
+    menu('加入音樂', [
+      ['YouTube Music 下載',()=>{downloads();document.querySelector('#format').innerHTML='<option value="best">自動最佳 · M4A</option>'}],
+      ['從檔案匯入',()=>this.send('import')]
+    ])
+  },
   visual(){},
   frame(){return ''},
   cover(name){return name?.startsWith('data:image/jpeg;base64,') ? name : null},
   update(library){
-    receive(library,10,10)
+    receive(library,11,11)
     const button=document.querySelector('#tools .get')
-    if(button)button.innerHTML=icon('download')+'匯入'
+    if(button)button.innerHTML=icon('download')+'下載'
     focusMotion(true)
   }
 }
