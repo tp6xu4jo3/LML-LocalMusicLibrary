@@ -90,7 +90,11 @@ partial class Player
                 if(migrating && (Fingerprint(Read())!=Fingerprint(library) || Query("PRAGMA quick_check",null)!="ok"))
                     throw new IOException("曲庫遷移驗證失敗");
                 Exec("COMMIT");
-            } catch {Exec("ROLLBACK");throw;}
+            } catch {
+                // SQLite may already have rolled back (disk full, I/O); keep the original error.
+                try {Exec("ROLLBACK");} catch {}
+                throw;
+            }
         }
     }
 }

@@ -372,11 +372,7 @@ public class Home extends Activity {
 
   void render() {
     displayed = true;
-    int latest = library.installed;
-    for (String k : library.docs.keySet()) if (k.matches("Updates/LML-[0-9]{1,9}[.]apk")) latest = Math.max(
-      latest,
-      Integer.parseInt(k.replaceAll("[^0-9]", ""))
-    );
+    int latest = library.latestUpdate();
     js("receive(" + library.db.toString() + "," + library.installed + "," + latest + ")");
   }
 

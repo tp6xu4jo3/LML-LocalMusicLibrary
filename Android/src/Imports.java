@@ -136,7 +136,7 @@ final class Imports {
         String file = hash + "." + ext, path = "Audio/" + file;
         String id = demo ? sample.getString("id") : uid();
         for (JSONObject known : lib.tracks.values()) if (
-          path.equals(lib.root.getJSONObject("files").optString(known.getString("id"))) ||
+          path.equals(lib.files.get(known.getString("id"))) ||
           (demo && sample.getString("hash").equals(known.optString("hash")))
         ) id = known.getString("id");
         if (!lib.tracks.containsKey(id)) {
@@ -152,9 +152,7 @@ final class Imports {
             .put("hash", key)
             .put("sourceHash", key)
             .put("videos", new JSONArray());
-          lib.root.getJSONObject("files").put(id, path);
-          lib.db.getJSONArray("tracks").put(t);
-          lib.tracks.put(id, t);
+          lib.addTrack(t, path);
           if (album.isEmpty()) lib.db.getJSONArray("singles").put(id);
         }
         if (added.add(id)) entries.put(
@@ -253,9 +251,7 @@ final class Imports {
         .put("sourceHash", hash)
         .put("seconds", meta.optDouble("duration", 0))
         .put("videos", new JSONArray().put(video));
-      lib.root.getJSONObject("files").put(key, path);
-      lib.db.getJSONArray("tracks").put(song);
-      lib.tracks.put(key, song);
+      lib.addTrack(song, path);
     } else if (!artist.isEmpty() && kind.equals("Singles")) song.put("artist", artist);
     String id = song.getString("id");
     if (kind.equals("Singles")) {

@@ -135,10 +135,10 @@ partial class Player
         ReadLyric(key);
         return key;
     }
-    void WriteDb(Library db, bool shared = false)
+    // Every write moves the revision, so stale editors and phone sync both see the change.
+    void WriteDb(Library db)
     {
-        if (shared)
-            db.modified = Math.Max(NowMs(), db.modified + 1);
+        db.modified = Math.Max(NowMs(), db.modified + 1);
         Validate(db);
         foreach (var track in db.tracks) track.lyrics = StoreLyric(track.lyrics);
         using(var store=new Catalog()) store.Write(db,false);
@@ -246,7 +246,7 @@ partial class Player
                     throw new Exception("專輯曲目已變更，請重新整理");
                 album.entries = order.Select((trackId, index) => new Entry { trackId = trackId, number = index + 1 }).ToList();
             }
-            WriteDb(db, true);
+            WriteDb(db);
         }
     }
     long SaveLists(string value, string uploadId = null, string image = null)
@@ -268,7 +268,7 @@ partial class Player
                     list.coverAlbum = null;
                 }
             }
-            WriteDb(db, true);
+            WriteDb(db);
             return db.modified;
         }
     }
@@ -327,7 +327,7 @@ partial class Player
                 else if (type == "artist") db.artistCovers[key] = cover;
                 else db.albums.Single(a => a.id == key).cover = cover;
             }
-            WriteDb(db, true);
+            WriteDb(db);
         }
     }
     static void Detach(Library db, HashSet<string> ids)
@@ -387,7 +387,7 @@ partial class Player
             db.artistCovers.Remove(artist);
             foreach (var t in tracks) t.artist = name;
             foreach (var a in albums) a.artist = name;
-            WriteDb(db, true);
+            WriteDb(db);
         }
     }
     void RemoveSources(Library db, HashSet<string> ids, string artist = null)
@@ -406,7 +406,7 @@ partial class Player
         var original = Json.Serialize(db);
         if (artist != null) db.artistCovers.Remove(artist);
         Detach(db, ids);
-        WriteDb(db, true);
+        WriteDb(db);
         try
         {
             foreach (var t in files)
@@ -427,7 +427,7 @@ partial class Player
             var restored = Json.Deserialize<Library>(original);
             if (removed.Count > 0)
                 Detach(restored, removed);
-            WriteDb(restored, removed.Count > 0);
+            WriteDb(restored);
             throw new IOException(
                 "刪除中斷，已回收 " + removed.Count + " / " + files.Count + " 份音源。" + e.Message, e);
         }
@@ -462,7 +462,7 @@ partial class Player
             foreach (var l in db.playlists)
                 if (l.coverAlbum == id)
                     l.coverAlbum = null;
-            WriteDb(db, true);
+            WriteDb(db);
         }
     }
     void RemoveSource(string id)
@@ -631,7 +631,7 @@ partial class Player
             }
             try
             {
-                WriteDb(db, kind == "Playlists" || kind == "Albums");
+                WriteDb(db);
             }
             catch
             {

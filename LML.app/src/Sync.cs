@@ -431,7 +431,7 @@ partial class Player
         }
         if (incoming.tracks.Length + incoming.albums.Length + incoming.playlists.Length > 0)
         {
-            WriteDb(db,true);
+            WriteDb(db);
             if(Fingerprint(ReadDb())!=Fingerprint(db))throw new IOException("電腦曲庫驗證失敗");
         }
         publish(new {syncEnd=String.Format("已驗證同步。電腦 → 手機 {0} 項，手機 → 電腦 {1} 項。",outgoing.tracks.Length+outgoing.albums.Length+outgoing.playlists.Length,incoming.tracks.Length+incoming.albums.Length+incoming.playlists.Length)});

@@ -37,6 +37,35 @@ final class Catalog {
         guard let db=try JSONSerialization.jsonObject(with:Data(json.utf8)) as? [String:Any] else {throw CocoaError(.fileReadCorruptFile)}
         return db
     }
+    // Refuses references SQLite would reject and stamps the revision like the other platforms.
+    // repair drops only references to songs that no longer exist (old library.json files).
+    static func checked(_ db:[String:Any], repair:Bool) throws -> [String:Any] {
+        let ids=Set(((db["tracks"] as? [[String:Any]]) ?? []).compactMap{$0["id"] as? String})
+        var broken=false
+        func keep(_ id:Any?) -> Bool {
+            if let id=id as? String, ids.contains(id) {return true}
+            broken=true
+            return false
+        }
+        var next=db
+        next["singles"]=((db["singles"] as? [Any]) ?? []).filter{keep($0)}
+        next["albums"]=((db["albums"] as? [[String:Any]]) ?? []).map{album -> [String:Any] in
+            var album=album
+            album["entries"]=((album["entries"] as? [[String:Any]]) ?? []).filter{keep($0["trackId"])}
+            return album
+        }
+        next["playlists"]=((db["playlists"] as? [[String:Any]]) ?? []).map{list -> [String:Any] in
+            var list=list
+            list["trackIds"]=((list["trackIds"] as? [Any]) ?? []).filter{keep($0)}
+            return list
+        }
+        if broken && !repair {
+            throw NSError(domain:"LML.Library",code:1,userInfo:[NSLocalizedDescriptionKey:"曲庫資料不一致，未儲存"])
+        }
+        let previous=(db["modified"] as? NSNumber)?.int64Value ?? 0
+        next["modified"]=max(Int64(Date().timeIntervalSince1970*1000),previous+1)
+        return next
+    }
     func save(_ db:[String:Any]) throws {
         let input=try JSONSerialization.data(withJSONObject:db)
         try execute("BEGIN IMMEDIATE")

@@ -14,9 +14,11 @@ final class Library {
   final ContentResolver resolver;
   final Uri tree;
   final Catalog catalog;
-  final Map<String, Uri> docs = new HashMap<>();
-  final Map<String, JSONObject> tracks = new LinkedHashMap<>();
-  final Map<String, String> covers = new HashMap<>();
+  // docs is read from the WebView thread; tracks, files and covers are replaced as whole snapshots
+  // so the UI and the playback service never see a half-rebuilt library.
+  final Map<String, Uri> docs = Collections.synchronizedMap(new HashMap<>());
+  volatile Map<String, JSONObject> tracks = Collections.emptyMap();
+  volatile Map<String, String> files = Collections.emptyMap(), covers = Collections.emptyMap();
   JSONObject root, db;
   String base, edit;
   int installed;
@@ -82,6 +84,7 @@ final class Library {
         );
       }
       db = root.getJSONObject("library");
+      prune();
       storeLyrics();
       catalog.store(root,base,edit);
     }
@@ -92,30 +95,108 @@ final class Library {
   }
 
   void rebuildTracks() throws Exception {
-    tracks.clear();
-    JSONArray songs = db.getJSONArray("tracks");
-    for (int i = 0; i < songs.length(); i++) {
-      JSONObject t = songs.getJSONObject(i);
-      tracks.put(t.getString("id"), t);
+    Map<String, JSONObject> songs = new LinkedHashMap<>();
+    JSONArray list = db.getJSONArray("tracks");
+    for (int i = 0; i < list.length(); i++) {
+      JSONObject t = list.getJSONObject(i);
+      songs.put(t.getString("id"), t);
     }
-    rebuildCovers();
-  }
-
-  void rebuildCovers() {
-    covers.clear();
+    Map<String, String> paths = new HashMap<>();
+    JSONObject stored = root.getJSONObject("files");
+    for (Iterator<String> it = stored.keys(); it.hasNext();) {
+      String id = it.next();
+      paths.put(id, stored.getString(id));
+    }
+    Map<String, String> art = new HashMap<>();
     JSONArray albums = db.optJSONArray("albums");
     for (int i = 0; i < albums.length(); i++) {
       JSONObject a = albums.optJSONObject(i);
       JSONArray entries = a.optJSONArray("entries");
-      for (int j = 0; j < entries.length(); j++) covers.put(
+      for (int j = 0; j < entries.length(); j++) art.put(
         entries.optJSONObject(j).optString("trackId"),
         a.optString("cover", "")
       );
     }
+    files = Collections.unmodifiableMap(paths);
+    covers = Collections.unmodifiableMap(art);
+    tracks = Collections.unmodifiableMap(songs);
+  }
+
+  // Imports add songs one by one; publish each as a new snapshot instead of editing the live map.
+  void addTrack(JSONObject t, String path) throws Exception {
+    String id = t.getString("id");
+    root.getJSONObject("files").put(id, path);
+    db.getJSONArray("tracks").put(t);
+    Map<String, JSONObject> songs = new LinkedHashMap<>(tracks);
+    songs.put(id, t);
+    Map<String, String> paths = new HashMap<>(files);
+    paths.put(id, path);
+    files = Collections.unmodifiableMap(paths);
+    tracks = Collections.unmodifiableMap(songs);
+  }
+
+  // Drops only references whose track no longer exists, so an old snapshot can still be opened.
+  void prune() throws Exception {
+    Set<String> known = new HashSet<>();
+    JSONArray songs = db.getJSONArray("tracks");
+    for (int i = 0; i < songs.length(); i++) known.add(songs.getJSONObject(i).getString("id"));
+    JSONArray singles = db.getJSONArray("singles"), kept = new JSONArray();
+    for (int i = 0; i < singles.length(); i++) if (known.contains(singles.getString(i))) kept.put(singles.getString(i));
+    db.put("singles", kept);
+    for (String kind : new String[] { "albums", "playlists" }) {
+      JSONArray groups = db.getJSONArray(kind);
+      for (int i = 0; i < groups.length(); i++) {
+        JSONObject g = groups.getJSONObject(i);
+        boolean album = kind.equals("albums");
+        JSONArray items = g.getJSONArray(album ? "entries" : "trackIds"), next = new JSONArray();
+        for (int j = 0; j < items.length(); j++) if (
+          known.contains(album ? items.getJSONObject(j).getString("trackId") : items.getString(j))
+        ) next.put(items.get(j));
+        g.put(album ? "entries" : "trackIds", next);
+      }
+    }
+  }
+
+  // Refuses a snapshot SQLite would reject, before anything is written to Music/LML.
+  void validate() throws Exception {
+    Set<String> known = new HashSet<>();
+    JSONObject paths = root.getJSONObject("files");
+    JSONArray songs = db.getJSONArray("tracks");
+    for (int i = 0; i < songs.length(); i++) {
+      String id = songs.getJSONObject(i).getString("id");
+      if (!known.add(id) || !paths.has(id)) throw new IOException("曲庫資料不一致，未儲存");
+    }
+    JSONArray singles = db.getJSONArray("singles");
+    for (int i = 0; i < singles.length(); i++) if (!known.contains(singles.getString(i))) throw new IOException(
+      "曲庫資料不一致，未儲存"
+    );
+    for (String kind : new String[] { "albums", "playlists" }) {
+      JSONArray groups = db.getJSONArray(kind);
+      for (int i = 0; i < groups.length(); i++) {
+        JSONObject g = groups.getJSONObject(i);
+        boolean album = kind.equals("albums");
+        JSONArray items = g.getJSONArray(album ? "entries" : "trackIds");
+        for (int j = 0; j < items.length(); j++) if (
+          !known.contains(album ? items.getJSONObject(j).getString("trackId") : items.getString(j))
+        ) throw new IOException("曲庫資料不一致，未儲存");
+      }
+    }
   }
 
   Uri song(String id) {
-    return docs.get(root.optJSONObject("files").optString(id));
+    String path = files.get(id);
+    return path == null ? null : docs.get(path);
+  }
+
+  int latestUpdate() {
+    int latest = installed;
+    synchronized (docs) {
+      for (String k : docs.keySet()) if (k.matches("Updates/LML-[0-9]{1,9}[.]apk")) latest = Math.max(
+        latest,
+        Integer.parseInt(k.replaceAll("[^0-9]", ""))
+      );
+    }
+    return latest;
   }
 
   Uri cover(JSONObject t) {
@@ -132,11 +213,13 @@ final class Library {
       tree,
       DocumentsContract.getDocumentId(docs.get("State"))
     );
-    try (Cursor c = resolver.query(children, new String[] { "_display_name" }, null, null, null)) {
+    try (Cursor c = resolver.query(children, new String[] { "document_id", "_display_name" }, null, null, null)) {
       if (c != null) while (c.moveToNext()) {
-        String key = "State/" + c.getString(0);
+        String key = "State/" + c.getString(1);
         if (
-          key.matches("State/pc-[0-9]{13}-[a-f0-9]{64}[.]json") && (base == null || key.compareTo(base) > 0)
+          key.matches("State/pc-[0-9]{13}-[a-f0-9]{64}[.]json") &&
+          (base == null || key.compareTo(base) > 0) &&
+          intact(key, DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)))
         ) return true;
       }
     }
@@ -179,26 +262,30 @@ final class Library {
     }
   }
 
+  // A state file counts only when its content matches the hash in its name; a partial or
+  // oversized file left by an interrupted transfer is skipped instead of blocking every save.
+  boolean intact(String key, Uri uri) {
+    try {
+      return uri != null && key.endsWith(hash(read(uri)) + ".json");
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
   String latestName(String kind) {
-    String newest=null;
-    String pattern="State/"+kind+"-[0-9]{13}-[a-f0-9]{64}[.]json";
-    for(String key:docs.keySet())
-      if(key.matches(pattern) && (newest==null || key.compareTo(newest)>0))newest=key;
-    return newest;
+    String pattern = "State/" + kind + "-[0-9]{13}-[a-f0-9]{64}[.]json";
+    TreeSet<String> names;
+    synchronized (docs) { names = new TreeSet<>(docs.keySet()); }
+    for (String key : names.descendingSet()) if (key.matches(pattern) && intact(key, docs.get(key))) return key;
+    return null;
   }
 
   JSONObject latest(String kind) throws Exception {
-    TreeSet<String> names = new TreeSet<>(docs.keySet());
-    for (String key : names.descendingSet()) if (
-      key.matches("State/" + kind + "-[0-9]{13}-[a-f0-9]{64}[.]json")
-    ) {
-      byte[] b = read(docs.get(key));
-      if (!key.endsWith(hash(b) + ".json")) continue;
-      if (kind.equals("pc")) base = key;
-      else edit = key;
-      return new JSONObject(new String(b, "UTF-8"));
-    }
-    return null;
+    String key = latestName(kind);
+    if (key == null) return null;
+    if (kind.equals("pc")) base = key;
+    else edit = key;
+    return new JSONObject(new String(read(docs.get(key)), "UTF-8"));
   }
 
   void write(String path, byte[] data, String type) throws Exception {
@@ -210,10 +297,15 @@ final class Library {
       path.substring(slash + 1)
     );
     if (target == null) throw new IOException("請重新授權 Music/LML");
-    try (OutputStream out = resolver.openOutputStream(target, "wt")) {
-      out.write(data);
+    try {
+      try (OutputStream out = resolver.openOutputStream(target, "wt")) {
+        out.write(data);
+      }
+      if (!Arrays.equals(data, read(target))) throw new IOException("手機寫入驗證失敗");
+    } catch (Exception e) {
+      try { DocumentsContract.deleteDocument(resolver, target); } catch (Exception ignored) {}
+      throw e;
     }
-    if (!Arrays.equals(data, read(target))) throw new IOException("手機寫入驗證失敗");
     docs.put(path, target);
   }
 
@@ -290,14 +382,27 @@ final class Library {
     if (!Objects.equals(base, last) || !Objects.equals(edit, old)) throw new IOException(
       "資料已同步，請重新編輯"
     );
+    validate();
     long now = Math.max(System.currentTimeMillis(), db.optLong("modified") + 1);
     db.put("modified", now);
     byte[] b = root.toString().getBytes("UTF-8");
-    edit = "State/edit-" + now + "-" + hash(b) + ".json";
-    write(edit, b, "application/json");
-    catalog.store(root,base,edit);
+    String next = "State/edit-" + now + "-" + hash(b) + ".json";
+    write(next, b, "application/json");
+    try {
+      catalog.store(root, base, next);
+    } catch (Exception e) {
+      // Without the catalog the snapshot must not become the newest edit, or every launch would fail on it.
+      try {
+        DocumentsContract.deleteDocument(resolver, docs.get(next));
+        docs.remove(next);
+      } catch (Exception ignored) {}
+      throw e;
+    }
+    edit = next;
     int kept = 0;
-    for (String name : new TreeSet<>(docs.keySet()).descendingSet()) if (
+    TreeSet<String> names;
+    synchronized (docs) { names = new TreeSet<>(docs.keySet()); }
+    for (String name : names.descendingSet()) if (
       name.matches("State/edit-[0-9]{13}-[a-f0-9]{64}[.]json") && ++kept > 3
     ) {
       try {

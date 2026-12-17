@@ -399,7 +399,7 @@ partial class Player : Form
             lock (dbLock) {
                 var library = ReadDb();
                 library.tracks.Single(t=>t.id==m["id"]).lyrics=m["value"];
-                WriteDb(library,true);
+                WriteDb(library);
                 Post(new { revision = library.modified });
             }
             Post(new {notice="歌詞已儲存"});
@@ -430,6 +430,8 @@ partial class Player : Form
             await RefreshLibrary();
             break;
         case "save":
+            // The page sends every playlist; a download may be adding to them right now.
+            if (busy) throw new Exception("請先等候下載完成");
             if (m.ContainsKey("uploadId"))
             {
                 SaveLists(m["value"], m["uploadId"], m["image"]);
@@ -513,7 +515,7 @@ partial class Player : Form
                 if (idsOrdered.Length != byKey.Count || !new HashSet<string>(idsOrdered).SetEquals(byKey.Keys))
                     throw new IOException("專輯清單已變更，請重新掃描");
                 catalog.albums = idsOrdered.Select(key=>byKey[key]).ToList();
-                WriteDb(catalog,true);
+                WriteDb(catalog);
             }
             await RefreshLibrary();
             break;

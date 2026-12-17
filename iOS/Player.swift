@@ -57,8 +57,9 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
             } else if FileManager.default.fileExists(atPath:index.path) {
                 guard let saved = try JSONSerialization.jsonObject(with:Data(contentsOf:index)) as? Record,
                       saved["tracks"] is [Record] else { throw CocoaError(.fileReadCorruptFile) }
-                try catalog.save(saved)
-                db = saved
+                let repaired = try Catalog.checked(saved, repair: true)
+                try catalog.save(repaired)
+                db = repaired
             } else {
                 call("demoProgress",[0])
                 defer {call("demoProgress",[100])}
@@ -103,8 +104,9 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         }
     }
     private func save(_ next: Record) throws {
-        try catalog.save(next)
-        db = next
+        let stamped = try Catalog.checked(next, repair: false)
+        try catalog.save(stamped)
+        db = stamped
         call("LML.update",[db])
     }
     private func status() {
