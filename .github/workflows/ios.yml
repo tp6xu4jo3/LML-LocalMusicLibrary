@@ -60,6 +60,11 @@ jobs:
           unzip -tq LML.ipa
           unzip -p LML.ipa Payload/LML.app/LML > app
           file app | grep 'Mach-O.*arm64'
+          # A missing release is created as a draft, so nothing goes public before the
+          # Windows installer is attached and the release is published by hand.
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "LML ${TAG#v}" --notes "LML ${TAG#v}"
+          fi
           gh release upload "$TAG" LML.ipa --repo "$GITHUB_REPOSITORY" --clobber
           digest=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|select(.name=="LML.ipa")|.digest')
           test "$digest" = "sha256:$(sha256sum LML.ipa | cut -d' ' -f1)"
