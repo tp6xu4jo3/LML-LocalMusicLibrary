@@ -185,7 +185,7 @@ partial class Player
                 throw new IOException("不支援連結");
             byte[] bytes = File.ReadAllBytes(path);
             name = Digest(bytes) + ".jpg";
-            if (!d.files.ContainsKey("Covers/" + name))
+            if (!Complete(d, "Covers/" + name, bytes.Length))
                 d.Send("Covers/" + name, bytes);
         }
         else if (!File.Exists(path))
@@ -193,7 +193,7 @@ partial class Player
             var bytes = Verified(d, "Covers/" + name);
             if (bytes.Length > 16000000)
                 throw new IOException("封面過大");
-            File.WriteAllBytes(path, bytes);
+            WriteNew(path, bytes);
         }
         return name;
     }
@@ -205,23 +205,80 @@ partial class Player
         {
             var text = ReadLyric(value);
             if (!d.files.Keys.Any(k => Regex.IsMatch(k, @"^State/installed-[1-9][0-9]+[.]txt$"))) return text;
-            if (!d.files.ContainsKey(path)) d.Send(path, Encoding.UTF8.GetBytes(text));
+            var bytes = Encoding.UTF8.GetBytes(text);
+            if (!Complete(d, path, bytes.Length)) d.Send(path, bytes);
         }
         if (!d.files.ContainsKey(path) || d.files[path] > 16000000) throw new IOException("手機歌詞檔案無效");
         var data = d.Read(path);
         if ("sha256:" + Digest(data) != value) throw new IOException("手機歌詞驗證失敗");
         return toPhone ? value : StoreLyric(Encoding.UTF8.GetString(data));
     }
+    // A file left by an interrupted transfer has the right name but not the right size.
+    static bool Complete(Device d, string key, long length)
+    {
+        long size;
+        return d.files.TryGetValue(key, out size) && size == length;
+    }
+    // Write beside the target and rename, so an interrupted copy never looks like a finished file.
+    static void WriteNew(string path, byte[] bytes)
+    {
+        var stage = path + "." + NewId() + ".tmp";
+        try
+        {
+            File.WriteAllBytes(stage, bytes);
+            File.Move(stage, path);
+        }
+        finally
+        {
+            if (File.Exists(stage)) File.Delete(stage);
+        }
+    }
+    static HashSet<string> Selected(Library lib, Selection s)
+    {
+        var ids = new HashSet<string>(s.tracks);
+        ids.UnionWith(lib.albums.Where(a => s.albums.Contains(a.id)).SelectMany(a => a.entries.Select(e => e.trackId)));
+        ids.UnionWith(lib.playlists.Where(l => s.playlists.Contains(l.id)).SelectMany(l => l.trackIds));
+        return ids;
+    }
+    // Check missing sources and free space before the first byte is sent.
+    static void Preflight(Device d, Library pc, Snapshot phone, Selection outgoing, Selection incoming)
+    {
+        long toPhone = 0, toPc = 0;
+        var sending = Selected(pc, outgoing);
+        var receiving = Selected(phone.library, incoming);
+        foreach (var t in pc.tracks.Where(t => sending.Contains(t.id)))
+        {
+            if (phone.library.tracks.Any(x => x.id == t.id || (!String.IsNullOrEmpty(t.hash) && x.hash == t.hash)))
+                continue;
+            var file = Audio(t.file);
+            if (!File.Exists(file))
+                throw new IOException("電腦找不到音檔：" + t.title + "，請先重新整理曲庫");
+            toPhone += new FileInfo(file).Length;
+        }
+        foreach (var t in phone.library.tracks.Where(t => receiving.Contains(t.id)))
+        {
+            string key;
+            long size;
+            if (pc.tracks.Any(x => x.id == t.id || (!String.IsNullOrEmpty(t.hash) && x.hash == t.hash)))
+                continue;
+            if (!phone.files.TryGetValue(t.id, out key) || !d.files.TryGetValue(key, out size))
+                throw new IOException("手機找不到音檔：" + t.title + "，請重新比對");
+            toPc += size;
+        }
+        const long margin = 64L << 20;
+        if (toPhone > 0 && toPhone + margin > d.space)
+            throw new IOException("手機空間不足，需要約 " + (toPhone >> 20) + " MiB");
+        if (toPc > 0 && toPc + margin > new DriveInfo(Path.GetPathRoot(Path.GetFullPath(Music))).AvailableFreeSpace)
+            throw new IOException("電腦空間不足，需要約 " + (toPc >> 20) + " MiB");
+    }
     static void Merge(Device d, Snapshot source, Snapshot target, Selection selection, bool toPhone,
                       Action<string> report)
     {
         var src = Json.Deserialize<Library>(Json.Serialize(source.library));
         var dest = target.library;
-        var ids = new HashSet<string>(selection.tracks);
+        var ids = Selected(src, selection);
         var albums = src.albums.Where(a => selection.albums.Contains(a.id)).ToArray();
         var lists = src.playlists.Where(l => selection.playlists.Contains(l.id)).ToArray();
-        ids.UnionWith(albums.SelectMany(a => a.entries.Select(e => e.trackId)));
-        ids.UnionWith(lists.SelectMany(l => l.trackIds));
         var map = new Dictionary<string, string>();
         Func<string, string> cover = n => TransferCover(d, n, toPhone);
         foreach (var t in src.tracks.Where(t => ids.Contains(t.id)))
@@ -269,7 +326,7 @@ partial class Player
                                               Digest(File.ReadAllBytes(path)) != Digest(bytes)))
                         throw new IOException("檔案名稱衝突");
                     if (!File.Exists(path))
-                        File.WriteAllBytes(path, bytes);
+                        WriteNew(path, bytes);
                 }
                 dest.tracks.Add(t);
                 if (src.singles.Contains(original) ||
@@ -309,12 +366,7 @@ partial class Player
     }
     static int CountTracks(Library lib, Selection s)
     {
-        return s.tracks
-            .Concat(lib.albums.Where(a => s.albums.Contains(a.id))
-                        .SelectMany(a => a.entries.Select(e => e.trackId)))
-            .Concat(lib.playlists.Where(l => s.playlists.Contains(l.id)).SelectMany(l => l.trackIds))
-            .Distinct()
-            .Count();
+        return Selected(lib, s).Count;
     }
     static void MatchFiles(Library pc, Snapshot mobile)
     {
@@ -402,6 +454,7 @@ partial class Player
                        percent = 100 * completed / Math.Max(1, total) });
             completed++;
         };
+        Preflight(d, pc.library, before, outgoing, incoming);
         Merge(d, pc, mobile, outgoing, true, report);
         Merge(d, before, pc, incoming, false, report);
         if (Fingerprint(before.library) != Fingerprint(mobile.library))

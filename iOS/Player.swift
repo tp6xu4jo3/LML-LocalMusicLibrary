@@ -158,7 +158,11 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
             case "download":
                 downloads.start(m,root:root,notify:call) { [weak self] result in
                     guard let self = self else {return}
-                    try self.save(try self.downloads.merge(result,request:m,into:self.db,root:self.root))
+                    let (next, moved) = try self.downloads.merge(result,request:m,into:self.db,root:self.root)
+                    do { try self.save(next) } catch {
+                        for url in moved { try? FileManager.default.removeItem(at:url) }
+                        throw error
+                    }
                 }
             case "import":
                 let picker=UIDocumentPickerViewController(forOpeningContentTypes:[.audio],asCopy:true)

@@ -33,14 +33,17 @@ final class Downloads {
             }
         }
     }
-    func merge(_ job:URL,request:Record,into library:Record,root:URL) throws -> Record {
+    // Returns the new library and the audio files moved into the library folder, so the caller
+    // can remove exactly those files when the library cannot be saved.
+    func merge(_ job:URL,request:Record,into library:Record,root:URL) throws -> (Record,[URL]) {
         let data=try Data(contentsOf:job.appendingPathComponent("result.json"))
         let result=try JSONSerialization.jsonObject(with:data) as? Record
         guard let songs=result?["songs"] as? [[String:String]],let first=songs.first else {
             throw NSError(domain:"LML",code:2,userInfo:[NSLocalizedDescriptionKey:result?["error"] as? String ?? "無法下載"])
         }
-        var db=library, tracks=db["tracks"] as? [Record] ?? [], ids=[String]()
+        var db=library, tracks=db["tracks"] as? [Record] ?? [], ids=[String](), moved=[URL]()
         let artist=request["artist"] as? String ?? ""
+        do {
         for song in songs {
             guard let video=song["video"],video.range(of:"^[A-Za-z0-9_-]{11}$",options:.regularExpression) != nil else {continue}
             if let old=tracks.first(where:{$0["video"] as? String == video}),let key=old["id"] as? String {ids.append(key);continue}
@@ -48,8 +51,13 @@ final class Downloads {
             let audio=try AVAudioPlayer(contentsOf:url)
             let key=UUID().uuidString
             try FileManager.default.moveItem(at:url,to:root.appendingPathComponent(key))
+            moved.append(root.appendingPathComponent(key))
             tracks.append(["id":key,"title":song["title"] ?? video,"artist":artist.isEmpty ? song["artist"] ?? "" : artist,"seconds":audio.duration,"video":video])
             ids.append(key)
+        }
+        } catch {
+            for url in moved {try? FileManager.default.removeItem(at:url)}
+            throw error
         }
         db["tracks"]=tracks
         let kind=request["kind"] as? String ?? "Singles"
@@ -75,6 +83,6 @@ final class Downloads {
             }
             db[key]=groups
         }
-        return db
+        return (db,moved)
     }
 }

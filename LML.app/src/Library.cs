@@ -6,6 +6,7 @@ using System.Linq;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 partial class Player
@@ -398,9 +399,10 @@ partial class Player
             throw new Exception("歌曲已變更，請重新整理");
         foreach (var t in files)
         {
+            var path = Audio(t.file);
             if (db.tracks.Any(x => x.id != t.id &&
                                    String.Equals(x.file, t.file, StringComparison.OrdinalIgnoreCase)) ||
-                (File.GetAttributes(Audio(t.file)) & FileAttributes.ReparsePoint) != 0)
+                (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0))
                 throw new Exception("無法刪除音源：" + t.title);
         }
         var original = Json.Serialize(db);
@@ -412,10 +414,9 @@ partial class Player
             foreach (var t in files)
             {
                 var path = Audio(t.file);
-                Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
-                    path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
-                    Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
-                    Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
+                if (!File.Exists(path))
+                    continue;
+                Recycle(path);
                 if (File.Exists(path))
                     throw new IOException("未完成刪除");
             }
@@ -472,6 +473,31 @@ partial class Player
             RemoveSources(ReadDb(), new HashSet<string> { id });
         }
     }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct FileOperation
+    {
+        public IntPtr hwnd;
+        public uint func;
+        public string from, to;
+        public ushort flags;
+        public bool aborted;
+        public IntPtr mappings;
+        public string title;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern int SHFileOperation(ref FileOperation op);
+    // Allow undo, and let Windows ask first when a file cannot go to the Recycle Bin
+    // (bin disabled or full, removable or network drive) instead of deleting it silently.
+    static void Recycle(string path)
+    {
+        var op = new FileOperation { func = 3, from = path + "\0\0",
+                                     flags = 0x0040 | 0x0010 | 0x0400 | 0x4000 };
+        int code = SHFileOperation(ref op);
+        if (op.aborted)
+            throw new IOException("已取消刪除");
+        if (code != 0)
+            throw new IOException("無法移至資源回收筒 (" + code + ")");
+    }
     static string StoreCover(byte[] bytes)
     {
         var hash = BitConverter.ToString(System.Security.Cryptography.SHA256.Create().ComputeHash(bytes))
@@ -479,11 +505,7 @@ partial class Player
                        .ToLowerInvariant();
         string name = hash + ".jpg", path = Path.Combine(Store("Covers"), name);
         if (!File.Exists(path))
-        {
-            var temp = path + ".tmp";
-            File.WriteAllBytes(temp, bytes);
-            File.Move(temp, path);
-        }
+            WriteNew(path, bytes);
         return name;
     }
     static string ConvertAudio(string source, string fmt)
@@ -567,11 +589,44 @@ partial class Player
             artist = albumArtist.Trim();
         string hash = StreamHash(source);
         string label = String.IsNullOrWhiteSpace(folder) ? info[1] : folder;
+        Func<Library, Track> find = lib =>
+            lib.tracks.Find(x => x.videos.Contains(video) || x.hash == hash || x.sourceHash == hash);
+        Func<Library, Track, bool> usable = (lib, x) => x != null && File.Exists(Audio(x.file));
+        bool known;
+        lock (dbLock)
+        {
+            var current = ReadDb();
+            known = usable(current, find(current));
+        }
+        // Transcoding and probing can take minutes; do them without holding the catalog lock,
+        // then read the catalog again and commit against what it holds now.
+        string output = source, outputHash = hash;
+        double seconds = 0;
+        if (!known)
+        {
+            output = ConvertAudio(source, fmt);
+            try
+            {
+                if (output != source)
+                    outputHash = StreamHash(output);
+                seconds = Duration(output);
+                if (fmt == "best" && output != source && outputHash != hash)
+                    throw new Exception("Opus 音訊核對失敗");
+            }
+            catch
+            {
+                if (output != source)
+                    File.Delete(output);
+                throw;
+            }
+        }
         lock (dbLock)
         {
             var db = ReadDb();
-            var t = db.tracks.Find(x => x.videos.Contains(video) || x.hash == hash || x.sourceHash == hash);
-            bool reuse = t != null && File.Exists(Audio(t.file));
+            var t = find(db);
+            bool reuse = usable(db, t);
+            if (!reuse && known)
+                throw new Exception("曲庫已變更，請重新下載");
             if (t == null)
             {
                 t = new Track { id = NewId(), title = name, name = name, artist = artist };
@@ -617,15 +672,16 @@ partial class Player
             }
             else if (!db.singles.Contains(t.id))
                 db.singles.Add(t.id);
-            string output = source;
+            if (reuse && output != source)
+            {
+                File.Delete(output);
+                output = source;
+            }
             if (!reuse)
             {
-                output = ConvertAudio(source, fmt);
                 t.sourceHash = hash;
-                t.hash = output == source ? hash : StreamHash(output);
-                t.seconds = Duration(output);
-                if (fmt == "best" && output != source && t.hash != hash)
-                    throw new Exception("Opus 音訊核對失敗");
+                t.hash = outputHash;
+                t.seconds = seconds;
                 t.file = Clean(t.title) + " [" + t.id.Substring(0, 8) + "]" + Path.GetExtension(output);
                 File.Move(output, Audio(t.file));
             }

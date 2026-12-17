@@ -77,7 +77,7 @@ struct Session
         check(keys.CoCreateInstance(CLSID_PortableDeviceKeyCollection));
         for (auto key :
              {WPD_OBJECT_ORIGINAL_FILE_NAME, WPD_OBJECT_NAME, WPD_OBJECT_SIZE, WPD_OBJECT_CONTENT_TYPE,
-              WPD_FUNCTIONAL_OBJECT_CATEGORY, WPD_STORAGE_FREE_SPACE_IN_BYTES})
+              WPD_FUNCTIONAL_OBJECT_CATEGORY, WPD_STORAGE_FREE_SPACE_IN_BYTES, WPD_STORAGE_TYPE})
             check(keys->Add(key));
         while (true)
         {

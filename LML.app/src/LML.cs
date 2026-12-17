@@ -749,54 +749,61 @@ partial class Player : Form
         var psi = Tool("yt-dlp", args);
         psi.RedirectStandardError = true;
         psi.StandardErrorEncoding = Encoding.UTF8;
-        using (var p = new Process { StartInfo = psi })
+        try
         {
-            string importError = null;
-            p.ErrorDataReceived += (s, e) => errors.Read(e.Data);
-            p.Start();
-            p.BeginErrorReadLine();
-            string line;
-            while ((line = p.StandardOutput.ReadLine()) != null)
+            using (var p = new Process { StartInfo = psi })
             {
-                if (errors.Advance(line))
+                string importError = null;
+                p.ErrorDataReceived += (s, e) => errors.Read(e.Data);
+                p.Start();
+                p.BeginErrorReadLine();
+                string line;
+                while ((line = p.StandardOutput.ReadLine()) != null)
                 {
-                    Progress(errors, results.Count, "正在取得音訊");
-                    continue;
-                }
-                if (line.StartsWith("LML:"))
-                {
-                    var parts = line.Substring(4).Split('\t');
-                    try
+                    if (errors.Advance(line))
                     {
-                        if (parts.Length != 6)
-                            throw new Exception("無法辨識下載資訊");
-                        var info =
-                            parts.Select((x, i) => i == 2 || x == "NA" ? x : Json.Deserialize<string>(x))
-                                .ToArray();
-                        Progress(errors, results.Count, "正在匯入音樂庫");
-                        var result = Import(stage, kind, folder, target, fmt, info, albumArtist);
-                        if (kind != "Singles")
-                            target = result.collection;
-                        results.Add(result);
-                        Progress(errors, results.Count, "已匯入音樂庫");
+                        Progress(errors, results.Count, "正在取得音訊");
+                        continue;
                     }
-                    catch (Exception ex)
+                    if (line.StartsWith("LML:"))
                     {
-                        importError = ex.Message;
+                        var parts = line.Substring(4).Split('\t');
+                        try
+                        {
+                            if (parts.Length != 6)
+                                throw new Exception("無法辨識下載資訊");
+                            var info =
+                                parts.Select((x, i) => i == 2 || x == "NA" ? x : Json.Deserialize<string>(x))
+                                    .ToArray();
+                            Progress(errors, results.Count, "正在匯入音樂庫");
+                            var result = Import(stage, kind, folder, target, fmt, info, albumArtist);
+                            if (kind != "Singles")
+                                target = result.collection;
+                            results.Add(result);
+                            Progress(errors, results.Count, "已匯入音樂庫");
+                        }
+                        catch (Exception ex)
+                        {
+                            importError = ex.Message;
+                        }
+                        continue;
                     }
-                    continue;
+                    var percent =
+                        System.Text.RegularExpressions.Regex.Match(line, @"^\[download\]\s+(\d+(?:\.\d+)?%)");
+                    if (percent.Success)
+                        Progress(errors, results.Count, "下載中 " + percent.Groups[1].Value);
                 }
-                var percent =
-                    System.Text.RegularExpressions.Regex.Match(line, @"^\[download\]\s+(\d+(?:\.\d+)?%)");
-                if (percent.Success)
-                    Progress(errors, results.Count, "下載中 " + percent.Groups[1].Value);
+                p.WaitForExit();
+                string failure = importError ?? errors.Failure(p.ExitCode, results.Count);
+                if (failure != null)
+                    throw new Exception(failure);
             }
-            p.WaitForExit();
-            if (!Directory.EnumerateFileSystemEntries(stage).Any())
-                Directory.Delete(stage);
-            string failure = importError ?? errors.Failure(p.ExitCode, results.Count);
-            if (failure != null)
-                throw new Exception(failure);
+        }
+        finally
+        {
+            // The stage folder belongs to this download only: imported songs were moved out,
+            // whatever is left is a partial download or a failed conversion.
+            try { Directory.Delete(stage, true); } catch (IOException) {} catch (UnauthorizedAccessException) {}
         }
     }
 }
