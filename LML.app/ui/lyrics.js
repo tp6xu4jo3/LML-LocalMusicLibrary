@@ -162,7 +162,7 @@ const Lyrics = (() => {
   function tick() {
     if (edit) {
       if (!edit.drag) {
-        edit.range.value = clock()
+        edit.range.value = edit.same() ? clock() : 0
         edit.paint()
       }
       return
@@ -192,6 +192,10 @@ const Lyrics = (() => {
     const song = track(),
       songId = id(),
       songLength = length()
+    // The clock, play button and scrub bar belong to the song being edited; once playback moves
+    // on to another song they stop, so its timing can never be stamped onto this one.
+    const same = () => id() === songId
+    const elsewhere = () => toast('目前播放的不是這首歌，請先切回這首歌再調整時間')
     const root = document.createElement('section')
     root.className = 'lineEditor'
     root.innerHTML =
@@ -246,7 +250,7 @@ const Lyrics = (() => {
       txt.value = l.text || ''
       at.value = l.raw ?? (l.ms == null ? '' : stamp(l.ms))
       row.addEventListener('focusin', () => select(row))
-      const markTime = () => { remember(); select(row); at.value = stamp(clock()) }
+      const markTime = () => { if (!same()) return elsewhere(); remember(); select(row); at.value = stamp(clock()) }
       mark.onclick = markTime
       at.addEventListener('click',markTime)
       for (const field of [at,txt]) field.addEventListener('beforeinput',e=>{
@@ -363,6 +367,7 @@ const Lyrics = (() => {
     cancel.onclick = done
     const toggle = root.querySelector('aside button')
     toggle.onclick = () => {
+      if (!same()) return elsewhere()
       if (mobile) {
         if (hasService) send('toggle')
         else initialPlay('toggle')
@@ -379,7 +384,7 @@ const Lyrics = (() => {
       range.style.setProperty('--pct', (range.value / range.max) * 100 + '%')
       msg.textContent = stamp(+range.value)
     }
-    edit = { range, paint, drag: false, done }
+    edit = { range, paint, drag: false, done, same }
     bindScrub(
       range,
       (v) => {
@@ -388,7 +393,8 @@ const Lyrics = (() => {
       },
       (v) => {
         edit.drag = false
-        seekTo(v)
+        if (same()) seekTo(v)
+        else elsewhere()
       },
     )
     save.onclick = () => {
