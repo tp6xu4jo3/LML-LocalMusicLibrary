@@ -462,7 +462,7 @@ partial class Player : Form
                 Post(new { error = batchError });
                 break;
             }
-            Post(new { notice = m["mode"] == "delete" ? "所選音源已移至資源回收筒" : "已更新歌曲名稱" });
+            Post(new { notice = m["mode"] == "delete" ? "所選音源已刪除" : "已更新歌曲名稱" });
             break;
         case "decode":
             string original = m["file"];
@@ -484,7 +484,7 @@ partial class Player : Form
                 throw new Exception("請先等候下載完成");
             RemoveSource(m["id"]);
             await RefreshLibrary();
-            Post(new { notice = "音源已移至資源回收筒" });
+            Post(new { notice = "音源已刪除" });
             break;
         case "changeArtist":
             if (busy)
@@ -508,7 +508,7 @@ partial class Player : Form
                 break;
             }
             Post(new { notice = m["mode"] == "rename" ? "已更新藝人名稱" :
-                m["mode"] == "artist" ? "已刪除藝人，專輯和音源均已保留" : "已刪除藝人及專輯，音源已移至資源回收筒" });
+                m["mode"] == "artist" ? "已刪除藝人，專輯和音源均已保留" : "已刪除藝人、專輯及音源" });
             break;
         case "orderAlbums":
             lock (dbLock) {
@@ -547,7 +547,7 @@ partial class Player : Form
                 break;
             }
             Post(new { notice = m["mode"] == "album" ? "已刪除專輯，所有音源均已保留"
-                                                     : "已刪除專輯，音源已移至資源回收筒" });
+                                                     : "已刪除專輯及音源" });
             break;
         case "download":
             if (busy)

@@ -171,50 +171,60 @@ partial class Player
     volatile HashSet<string> allowed = new HashSet<string>();
     object Scan()
     {
+        // Hash and probe new files without the catalog lock: FFmpeg can take a while per file.
+        HashSet<string> known;
+        lock (dbLock)
+            known = new HashSet<string>(ReadDb().tracks.Select(t => t.file), StringComparer.OrdinalIgnoreCase);
+        var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var found = new List<Track>();
+        var missingTools = MissingTools("ffmpeg", "ffprobe");
+        bool skipped = false;
+        foreach (var f in Directory.GetFiles(Store("Audio")).Where(IsAudio))
+        {
+            if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) != 0)
+                continue;
+            var file = Path.GetFileName(f);
+            present.Add(file);
+            if (known.Contains(file))
+                continue;
+            if (missingTools.Length != 0)
+            {
+                skipped = true;
+                continue;
+            }
+            string hash;
+            try
+            {
+                hash = StreamHash(f);
+            }
+            catch
+            {
+                continue;
+            }
+            var name = Path.GetFileNameWithoutExtension(file);
+            found.Add(new Track { id = NewId(),        file = file, title = name,      name = name,
+                                  artist = "本機音樂", hash = hash, sourceHash = hash, seconds = Duration(f) });
+        }
         lock (dbLock)
         {
+            // Read again: an import or sync may have registered some of these files meanwhile.
             var db = ReadDb();
-            var known = new HashSet<string>(db.tracks.Select(t => t.file), StringComparer.OrdinalIgnoreCase);
-            var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var listed = new HashSet<string>(db.tracks.Select(t => t.file), StringComparer.OrdinalIgnoreCase);
             bool dirty = db.tracks.Any(t=>!String.IsNullOrEmpty(t.lyrics) && !LyricRef(t.lyrics));
-            var missingTools = MissingTools("ffmpeg", "ffprobe");
-            bool skipped = false;
-            foreach (var f in Directory.GetFiles(Store("Audio")).Where(IsAudio))
+            foreach (var track in found)
             {
-                if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) != 0)
+                if (listed.Contains(track.file) || !File.Exists(Audio(track.file)))
                     continue;
-                var file = Path.GetFileName(f);
-                present.Add(file);
-                if (known.Contains(file))
-                    continue;
-                if (missingTools.Length != 0)
-                {
-                    skipped = true;
-                    continue;
-                }
-                string hash;
-                try
-                {
-                    hash = StreamHash(f);
-                }
-                catch
-                {
-                    continue;
-                }
-                var old = db.tracks.Find(t => t.hash == hash);
+                var old = db.tracks.Find(t => t.hash == track.hash);
                 if (old != null)
                 {
                     if (!File.Exists(Audio(old.file)))
                     {
-                        old.file = file;
+                        old.file = track.file;
                         dirty = true;
                     }
                     continue;
                 }
-                var name = Path.GetFileNameWithoutExtension(file);
-                var track =
-                    new Track { id = NewId(),        file = file, title = name,      name = name,
-                                artist = "本機音樂", hash = hash, sourceHash = hash, seconds = Duration(f) };
                 db.tracks.Add(track);
                 db.singles.Add(track.id);
                 dirty = true;

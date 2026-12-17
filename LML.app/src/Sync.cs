@@ -266,13 +266,42 @@ partial class Player
             toPc += size;
         }
         const long margin = 64L << 20;
-        if (toPhone > 0 && toPhone + margin > d.space)
+        if (toPhone > 0 && d.space > 0 && toPhone + margin > d.space)
             throw new IOException("手機空間不足，需要約 " + (toPhone >> 20) + " MiB");
         if (toPc > 0 && toPc + margin > new DriveInfo(Path.GetPathRoot(Path.GetFullPath(Music))).AvailableFreeSpace)
             throw new IOException("電腦空間不足，需要約 " + (toPc >> 20) + " MiB");
     }
+    static string SendAudio(Device d, Track t)
+    {
+        var file = Audio(t.file);
+        if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0 || new FileInfo(file).Length > 536870912)
+            throw new IOException("音檔不支援或超過 512 MiB");
+        var bytes = File.ReadAllBytes(file);
+        var key = "Audio/" + Digest(bytes) + Path.GetExtension(file).ToLowerInvariant();
+        if (!d.files.ContainsKey(key) || d.files[key] != bytes.Length || !d.Read(key).SequenceEqual(bytes))
+            d.Send(key, bytes);
+        return key;
+    }
+    // Returns the file name in Audio; files this sync creates are listed so a failed sync can remove them.
+    static string ReceiveAudio(Device d, string key, List<string> written)
+    {
+        if (!key.StartsWith("Audio/"))
+            throw new IOException("音檔路徑錯誤");
+        var bytes = Verified(d, key);
+        var name = Path.GetFileName(key);
+        var path = Audio(name);
+        if (File.Exists(path) && ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
+                                  Digest(File.ReadAllBytes(path)) != Digest(bytes)))
+            throw new IOException("檔案名稱衝突");
+        if (!File.Exists(path))
+        {
+            WriteNew(path, bytes);
+            written.Add(path);
+        }
+        return name;
+    }
     static void Merge(Device d, Snapshot source, Snapshot target, Selection selection, bool toPhone,
-                      Action<string> report)
+                      Action<string> report, List<string> written)
     {
         var src = Json.Deserialize<Library>(Json.Serialize(source.library));
         var dest = target.library;
@@ -293,6 +322,17 @@ partial class Player
             if (existing != null && existing.id == original && existing.hash != t.hash &&
                 existing.hash != null && t.hash != null)
                 throw new IOException("相同識別碼對應不同音檔，請重新匯入。");
+            // A song both sides know may still lack its audio on the receiving side.
+            if (existing != null && toPhone)
+            {
+                string have;
+                if ((!target.files.TryGetValue(existing.id, out have) || !d.files.ContainsKey(have)) &&
+                    File.Exists(Audio(t.file)))
+                    target.files[existing.id] = SendAudio(d, t);
+            }
+            else if (existing != null && !File.Exists(Audio(existing.file)) && source.files.ContainsKey(t.id) &&
+                     d.files.ContainsKey(source.files[t.id]))
+                existing.file = ReceiveAudio(d, source.files[t.id], written);
             if (existing != null && !selection.tracks.Contains(original))
             {
                 if (!String.IsNullOrEmpty(t.lyrics) && (String.IsNullOrEmpty(existing.lyrics) || src.modified > dest.modified))
@@ -302,32 +342,9 @@ partial class Player
             if (existing == null)
             {
                 if (toPhone)
-                {
-                    var file = Audio(t.file);
-                    if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0 ||
-                        new FileInfo(file).Length > 536870912)
-                        throw new IOException("音檔不支援或超過 512 MiB");
-                    var bytes = File.ReadAllBytes(file);
-                    var key = "Audio/" + Digest(bytes) + Path.GetExtension(file).ToLowerInvariant();
-                    if (!d.files.ContainsKey(key) || d.files[key] != bytes.Length ||
-                        !d.Read(key).SequenceEqual(bytes))
-                        d.Send(key, bytes);
-                    target.files[t.id] = key;
-                }
+                    target.files[t.id] = SendAudio(d, t);
                 else
-                {
-                    string key = source.files[t.id];
-                    if (!key.StartsWith("Audio/"))
-                        throw new IOException("音檔路徑錯誤");
-                    var bytes = Verified(d, key);
-                    t.file = Path.GetFileName(key);
-                    var path = Audio(t.file);
-                    if (File.Exists(path) && ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
-                                              Digest(File.ReadAllBytes(path)) != Digest(bytes)))
-                        throw new IOException("檔案名稱衝突");
-                    if (!File.Exists(path))
-                        WriteNew(path, bytes);
-                }
+                    t.file = ReceiveAudio(d, source.files[t.id], written);
                 dest.tracks.Add(t);
                 if (src.singles.Contains(original) ||
                     !albums.Any(a => a.entries.Any(e => e.trackId == original)))
@@ -455,39 +472,71 @@ partial class Player
             completed++;
         };
         Preflight(d, pc.library, before, outgoing, incoming);
-        Merge(d, pc, mobile, outgoing, true, report);
-        Merge(d, before, pc, incoming, false, report);
-        if (Fingerprint(before.library) != Fingerprint(mobile.library))
+        var written = new List<string>();
+        bool phoneDone = false;
+        try
         {
-            mobile.library.modified = Math.Max(NowMs(), before.library.modified + 1);
-            // Reopen after copying to detect edits made on the phone while audio was in transit.
-            using (var verify = d.Reopen())
+            Merge(d, pc, mobile, outgoing, true, report, written);
+            Merge(d, before, pc, incoming, false, report, written);
+            if (Fingerprint(before.library) != Fingerprint(mobile.library))
             {
-                var current = Mobile(verify);
-                CheckToken(token, Token(verify, ReadDb(), current));
-                var payload = Encoding.UTF8.GetBytes(Json.Serialize(mobile));
-                if (payload.Length > 16000000)
-                    throw new IOException("手機索引過大");
-                var stamp = Versions(verify, "pc")
-                                .Select(k => long.Parse(k.Split('-')[1]) + 1)
-                                .Concat(new[] { NowMs() })
-                                .Max();
-                verify.Send("State/pc-" + stamp + "-" + Digest(payload) + ".json", payload);
-                using(var fresh=verify.Reopen()){
-                    if(fresh.identity!=d.identity || Fingerprint(Mobile(fresh).library)!=Fingerprint(mobile.library))
-                        throw new IOException("手機未重新讀到此次索引，請保持解鎖並重新比對");
-                    foreach(var pair in mobile.files.Where(x=>!before.files.ContainsKey(x.Key)))
-                        if(!fresh.files.ContainsKey(pair.Value))throw new IOException("手機找不到已傳送音檔，請重新比對");
-                    foreach(var old in Versions(fresh,"pc").Skip(2))fresh.Remove(old);
-                }
+                mobile.library.modified = Math.Max(NowMs(), before.library.modified + 1);
+                Publish(d, token, mobile, before);
+                phoneDone = true;
+            }
+            if (incoming.tracks.Length + incoming.albums.Length + incoming.playlists.Length > 0)
+            {
+                WriteDb(db);
+                if(Fingerprint(ReadDb())!=Fingerprint(db))throw new IOException("電腦曲庫驗證失敗");
             }
         }
-        if (incoming.tracks.Length + incoming.albums.Length + incoming.playlists.Length > 0)
+        catch (Exception e)
         {
-            WriteDb(db);
-            if(Fingerprint(ReadDb())!=Fingerprint(db))throw new IOException("電腦曲庫驗證失敗");
+            // Leave both sides as they were: audio received this time is not in the PC catalog,
+            // and a phone index already written is replaced by the previous one.
+            foreach (var path in written)
+                try { File.Delete(path); } catch (IOException) {} catch (UnauthorizedAccessException) {}
+            if (!phoneDone)
+                throw;
+            try
+            {
+                var back = Json.Deserialize<Snapshot>(Json.Serialize(before));
+                back.library.modified = Math.Max(NowMs(), mobile.library.modified + 1);
+                Publish(d, null, back, before);
+            }
+            catch (Exception restore)
+            {
+                throw new IOException(e.Message + "。手機索引未能還原：" + restore.Message + "，請重新比對同步", e);
+            }
+            throw new IOException(e.Message + "。已還原手機索引，請重新同步", e);
         }
         publish(new {syncEnd=String.Format("已驗證同步。電腦 → 手機 {0} 項，手機 → 電腦 {1} 項。",outgoing.tracks.Length+outgoing.albums.Length+outgoing.playlists.Length,incoming.tracks.Length+incoming.albums.Length+incoming.playlists.Length)});
+    }
+    // Writes a new phone index and confirms the phone reads it back. With a token, first make sure
+    // neither side changed while audio was in transit.
+    void Publish(Device d, string token, Snapshot mobile, Snapshot before)
+    {
+        using (var verify = d.Reopen())
+        {
+            var current = Mobile(verify);
+            if (token != null)
+                CheckToken(token, Token(verify, ReadDb(), current));
+            var payload = Encoding.UTF8.GetBytes(Json.Serialize(mobile));
+            if (payload.Length > 16000000)
+                throw new IOException("手機索引過大");
+            var stamp = Versions(verify, "pc")
+                            .Select(k => long.Parse(k.Split('-')[1]) + 1)
+                            .Concat(new[] { NowMs() })
+                            .Max();
+            verify.Send("State/pc-" + stamp + "-" + Digest(payload) + ".json", payload);
+            using(var fresh=verify.Reopen()){
+                if(fresh.identity!=d.identity || Fingerprint(Mobile(fresh).library)!=Fingerprint(mobile.library))
+                    throw new IOException("手機未重新讀到此次索引，請保持解鎖並重新比對");
+                foreach(var pair in mobile.files.Where(x=>!before.files.ContainsKey(x.Key)))
+                    if(!fresh.files.ContainsKey(pair.Value))throw new IOException("手機找不到已傳送音檔，請重新比對");
+                foreach(var old in Versions(fresh,"pc").Skip(2))fresh.Remove(old);
+            }
+        }
     }
     async Task StartSync(Dictionary<string, string> m)
     {

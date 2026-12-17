@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import UIKit
 
 final class Downloads {
     typealias Record = [String: Any]
@@ -14,6 +15,12 @@ final class Downloads {
             try JSONSerialization.data(withJSONObject:request).write(to:job.appendingPathComponent("request.json"))
         } catch {notify("downloadProgress",["無法建立下載工作",true,false]);return}
         busy=true
+        // Ask iOS for time to finish when the app is sent to the background mid-download.
+        var task=UIBackgroundTaskIdentifier.invalid
+        task=UIApplication.shared.beginBackgroundTask(withName:"LML download") {
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
         let timer=Timer.scheduledTimer(withTimeInterval:0.5,repeats:true){ _ in
             if let raw=try? String(contentsOf:job.appendingPathComponent("progress"),encoding:.utf8),let percent=Int(raw){
                 notify("downloadProgress",["正在下載",false,false,percent])
@@ -22,7 +29,10 @@ final class Downloads {
         worker.async {
             let status=lml_download(Bundle.main.bundlePath,job.path)
             DispatchQueue.main.async {
-                defer {try? FileManager.default.removeItem(at:job)}
+                defer {
+                    try? FileManager.default.removeItem(at:job)
+                    if task != .invalid {UIApplication.shared.endBackgroundTask(task)}
+                }
                 timer.invalidate()
                 self.busy=false
                 do {

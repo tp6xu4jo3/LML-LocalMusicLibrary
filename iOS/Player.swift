@@ -256,12 +256,17 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
                 let before=tracks
                 try save(next)
                 if action=="deleteRecords" {
+                    // The records are already saved; one file that cannot be removed must not
+                    // leave the rest behind.
+                    var failed=0
                     for key in m["ids"] as? [String] ?? [] where UUID(uuidString:key) != nil && before.contains(where:{$0["id"] as? String == key}) && !tracks.contains(where:{$0["id"] as? String == key}) {
                         if current==key {player=nil}
                         order.removeAll{$0==key}
                         original.removeAll{$0==key}
-                        try FileManager.default.removeItem(at:root.appendingPathComponent(key))
+                        let file=root.appendingPathComponent(key)
+                        if FileManager.default.fileExists(atPath:file.path) && (try? FileManager.default.removeItem(at:file)) == nil {failed+=1}
                     }
+                    if failed>0 {call("toast",["曲庫已更新，但 \(failed) 個音檔未能刪除"])}
                 }
             case "lyrics","preset":
                 let type=m["type"] as? String ?? "tracks"

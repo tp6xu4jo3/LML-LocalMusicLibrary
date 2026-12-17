@@ -164,13 +164,16 @@ struct Session
                 cat == WPD_FUNCTIONAL_CATEGORY_STORAGE)
             {
                 DWORD type = 0;
-                p->GetUnsignedIntegerValue(WPD_STORAGE_TYPE, &type);
+                if (FAILED(p->GetUnsignedIntegerValue(WPD_STORAGE_TYPE, &type)))
+                    type = WPD_STORAGE_TYPE_UNDEFINED;
                 bool fixed = type == WPD_STORAGE_TYPE_FIXED_RAM;
                 if (!storage.empty() && internal && !fixed) return;
                 if (!storage.empty() && internal == fixed) throw E_FAIL;
                 internal = fixed;
                 storage = obj;
-                p->GetUnsignedLargeIntegerValue(WPD_STORAGE_FREE_SPACE_IN_BYTES, &space);
+                // 0 means the phone did not report free space; the PC then skips that check.
+                if (FAILED(p->GetUnsignedLargeIntegerValue(WPD_STORAGE_FREE_SPACE_IN_BYTES, &space)))
+                    space = 0;
             }
         });
         if (storage.empty())
