@@ -418,12 +418,22 @@ partial class Player
                 same.hash = t.hash;
         }
     }
+    static string FileMapDigest(Snapshot phone)
+    {
+        var files = phone.files.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x=>new[]{x.Key,x.Value}).ToArray();
+        return Digest(Encoding.UTF8.GetBytes(Json.Serialize(files)));
+    }
+    static bool SamePhoneState(string identity, Snapshot expected, string connected, Snapshot actual)
+    {
+        return !String.IsNullOrEmpty(identity) && identity == connected &&
+               expected.library.modified == actual.library.modified &&
+               Fingerprint(expected.library) == Fingerprint(actual.library) &&
+               FileMapDigest(expected) == FileMapDigest(actual);
+    }
     static string Token(Device d, Library db, Snapshot phone)
     {
         // Compare the active snapshot only. Rotating history and matching hashes are not edits.
-        var files = phone.files.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x=>new[]{x.Key,x.Value}).ToArray();
-        return String.Join(":", d.identity, Fingerprint(db), Fingerprint(phone.library),
-                           Digest(Encoding.UTF8.GetBytes(Json.Serialize(files))));
+        return String.Join(":", d.identity, Fingerprint(db), Fingerprint(phone.library), FileMapDigest(phone));
     }
     static void CheckToken(string expected, string current)
     {
@@ -448,6 +458,8 @@ partial class Player
         var db = ReadDb();
         var mobile = Mobile(d);
         var token = Token(d, db, mobile);
+        // MatchFiles normalizes hashes and Merge mutates its input. Keep the original for rollback.
+        var original = m["mode"] == "transfer" ? Json.Serialize(mobile) : null;
         MatchFiles(db, mobile);
         if (m["mode"] == "scan")
         {
@@ -464,6 +476,8 @@ partial class Player
         if(outgoing.tracks.Length+outgoing.albums.Length+outgoing.playlists.Length+incoming.tracks.Length+incoming.albums.Length+incoming.playlists.Length==0)
             throw new IOException("沒有可傳送的項目");
         var before = Json.Deserialize<Snapshot>(Json.Serialize(mobile));
+        var initialLibrary = Fingerprint(before.library);
+        var initialFiles = FileMapDigest(before);
         int total = CountTracks(pc.library, outgoing) + CountTracks(before.library, incoming), completed = 0;
         Action<string> report = title =>
         {
@@ -479,7 +493,7 @@ partial class Player
         {
             Merge(d, pc, mobile, outgoing, true, report, written);
             Merge(d, before, pc, incoming, false, report, written);
-            if (Fingerprint(before.library) != Fingerprint(mobile.library))
+            if (initialLibrary != Fingerprint(mobile.library) || initialFiles != FileMapDigest(mobile))
             {
                 mobile.library.modified = Math.Max(NowMs(), before.library.modified + 1);
                 // Neither side may have changed while audio was in transit.
@@ -512,13 +526,13 @@ partial class Player
                 throw new IOException(e.Message + "。電腦曲庫可能已更新，未還原手機索引，請重新比對同步", e);
             try
             {
-                var back = Json.Deserialize<Snapshot>(Json.Serialize(before));
+                var back = Json.Deserialize<Snapshot>(original);
                 back.library.modified = Math.Max(NowMs(), mobile.library.modified + 1);
                 // Restore only if the phone still holds exactly the index this sync wrote.
                 Publish(d, (v, current) =>
                 {
-                    if (Fingerprint(current.library) != Fingerprint(mobile.library))
-                        throw new IOException("手機曲庫已有新變更");
+                    if (!SamePhoneState(d.identity, mobile, v.identity, current))
+                        throw new IOException("連接的手機、曲庫或音檔對應已變更");
                 }, back, before);
             }
             catch (Exception restore)
@@ -546,9 +560,9 @@ partial class Player
                             .Max();
             verify.Send("State/pc-" + stamp + "-" + Digest(payload) + ".json", payload);
             using(var fresh=verify.Reopen()){
-                if(fresh.identity!=d.identity || Fingerprint(Mobile(fresh).library)!=Fingerprint(mobile.library))
+                if(!SamePhoneState(d.identity, mobile, fresh.identity, Mobile(fresh)))
                     throw new IOException("手機未重新讀到此次索引，請保持解鎖並重新比對");
-                foreach(var pair in mobile.files.Where(x=>!before.files.ContainsKey(x.Key)))
+                foreach(var pair in mobile.files.Where(x=>!before.files.ContainsKey(x.Key) || before.files[x.Key]!=x.Value))
                     if(!fresh.files.ContainsKey(pair.Value))throw new IOException("手機找不到已傳送音檔，請重新比對");
                 foreach(var old in Versions(fresh,"pc").Skip(2))fresh.Remove(old);
             }
