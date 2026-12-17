@@ -49,8 +49,7 @@ const Lyrics = (() => {
     full = false,
     last = -2,
     lines = [],
-    edit = null,
-    shownId
+    edit = null
   const id = () => (mobile ? current : current?.file)
   function close() {
     if (mobile && full) send('focus', { on: stage.classList.contains('immersed') })
@@ -85,7 +84,6 @@ const Lyrics = (() => {
   }
   function render() {
     if (!active || !track()) return
-    shownId = id()
     try {
       const value=track().lyrics || '[]'
       if(value.startsWith('sha256:') && cachedKey!==value){
@@ -175,18 +173,25 @@ const Lyrics = (() => {
     const article = stage.querySelector('.verses article')
     if (!article || last === n) return
     last = n
-    article.querySelector('.live')?.classList.remove('live')
-    const el = article.children[n]
-    if (el) {
-      el.classList.add('live')
+    article.querySelectorAll('.live').forEach((el) => el.classList.remove('live'))
+    let first = n
+    while (first > 0 && lines[first - 1].ms === lines[n].ms) first--
+    const group = Array.from(article.children).slice(Math.max(0, first), n + 1)
+    if (group.length) {
+      group.forEach((el) => el.classList.add('live'))
       if (!stage.querySelector('.followTime').hidden) return
+      const el = group[0],
+        height = group.at(-1).offsetTop + group.at(-1).offsetHeight - el.offsetTop
       article.scrollTo({
-        top: el.offsetTop - (article.clientHeight - el.offsetHeight) / 2,
+        top: el.offsetTop - (article.clientHeight - height) / 2,
         behavior: 'smooth',
       })
     }
   }
   function editor() {
+    const song = track(),
+      songId = id(),
+      songLength = length()
     const root = document.createElement('section')
     root.className = 'lineEditor'
     root.innerHTML =
@@ -197,7 +202,7 @@ const Lyrics = (() => {
       '</nav><article></article><aside>' +
       button('play', '播放') +
       '<output></output><input aria-label="歌詞時間" type="range" min="0" step="10" max="' +
-      length() +
+      songLength +
       '"></aside>'
     document.body.append(root)
     const file = root.querySelector('[type=file]'),
@@ -207,13 +212,24 @@ const Lyrics = (() => {
     const [offset, clear, load, exportLrc, help, save, cancel] = root.querySelectorAll('nav button')
     const undo = []
     const snapshot = () => Array.from(box.children, r => ({ raw:r.children[1].value,text:r.lastChild.value }))
-    function remember() { undo.push(snapshot()); if (undo.length > 100) undo.shift() }
+    const caret = () => {
+      const field = document.activeElement, row = field?.parentElement
+      if (row?.parentElement !== box) return null
+      return { row: Array.prototype.indexOf.call(box.children, row), field: Array.prototype.indexOf.call(row.children, field), start: field.selectionStart, end: field.selectionEnd }
+    }
+    function remember() { undo.push({ rows: snapshot(), caret: caret() }); if (undo.length > 100) undo.shift() }
     const parseTime = raw => { const m = raw.match(/^(\d+):([0-5]?\d(?:\.\d{1,3})?)$/); return m ? Math.round((+m[1]*60 + +m[2])*1000) : null }
     root.addEventListener('keydown',e=>{
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='z' && !e.shiftKey && !e.isComposing) {
         e.preventDefault()
         const previous=undo.pop()
-        if(previous) fill(previous)
+        if(!previous) return
+        const at=previous.caret || caret()
+        fill(previous.rows)
+        if(!at) return
+        const field=box.children[Math.min(at.row,box.children.length-1)].children[at.field]
+        field.focus()
+        if(at.start!=null) field.setSelectionRange(Math.min(at.start,field.value.length),Math.min(at.end,field.value.length))
       }
     })
     const stamp = (ms) => time(ms / 1000) + '.' + String(Math.floor((ms % 1000) / 10)).padStart(2, '0')
@@ -308,7 +324,7 @@ const Lyrics = (() => {
         for(const line of data.split(/\r\n?|\n/)) {
           const tags=[...line.matchAll(/\[(\d+:[0-5]?\d(?:\.\d{1,3})?)\]/g)]
           const text=line.replace(/\[\d+:[0-5]?\d(?:\.\d{1,3})?\]/g,'').trim()
-          if(text) for(const tag of tags) parsed.push({ms:Math.max(0,parseTime(tag[1])+adjustment),text})
+          if(text) for(const tag of tags) parsed.push({ms:Math.max(0,parseTime(tag[1])-adjustment),text})
         }
         parsed.sort((a,b)=>a.ms-b.ms)
         if (!parsed.length) return toast('找不到有效 LRC 時間標記')
@@ -320,9 +336,9 @@ const Lyrics = (() => {
       const records=snapshot().filter(r=>r.text.trim())
       if(records.some(r=>parseTime(r.raw)==null)) return toast('匯出 LRC 前請設定每句時間')
       const blob=new Blob([records.map(r=>'['+r.raw+']'+r.text).join('\n')],{type:'text/plain;charset=utf-8'})
-      if (mobile || !window.previewHost) { send('exportLyrics',{name:(track().title||track().name||'lyrics')+'.lrc',value:records.map(r=>'['+r.raw+']'+r.text).join('\n')}); return }
+      if (mobile || !window.previewHost) { send('exportLyrics',{name:(song.title||song.name||'lyrics')+'.lrc',value:records.map(r=>'['+r.raw+']'+r.text).join('\n')}); return }
       const url=URL.createObjectURL(blob), link=document.createElement('a')
-      link.href=url;link.download=(track().title||'lyrics')+'.lrc';link.click()
+      link.href=url;link.download=(song.title||'lyrics')+'.lrc';link.click()
       setTimeout(()=>URL.revokeObjectURL(url),1000)
     }
     help.onclick=()=>{
@@ -385,9 +401,9 @@ const Lyrics = (() => {
         const ms = m ? Math.round((+m[1] * 60 + +m[2]) * 1000) : null
         if (
           (raw && !m) ||
-          ms > length() ||
+          ms > songLength ||
           (result.length &&
-            ((result[0].ms == null) !== (ms == null) || (ms != null && ms <= result.at(-1).ms)))
+            ((result[0].ms == null) !== (ms == null) || (ms != null && ms < result.at(-1).ms)))
         ) {
           row.children[1].focus()
           return toast('請全部留空或依序設定每句時間，格式為 分:秒')
@@ -395,11 +411,11 @@ const Lyrics = (() => {
         result.push({ ms, text })
       }
       const value = JSON.stringify(result)
-      track().lyrics = value
+      song.lyrics = value
       if (!mobile)
         for (const t of [...songs, ...queue, ...albums.flatMap((a) => a.tracks)])
-          if (t.file === id()) t.lyrics = value
-      send('lyrics', { id: id(), value })
+          if (t.file === songId) t.lyrics = value
+      send('lyrics', { id: songId, value })
       done()
       stage.querySelector('.verses')?.remove()
       render()
@@ -410,10 +426,7 @@ const Lyrics = (() => {
       if (active) close()
       return
     }
-    if (active && !stage.querySelector('.verses')) {
-      if (edit && shownId !== id()) edit.done()
-      render()
-    }
+    if (active && !stage.querySelector('.verses')) render()
   }).observe(stage, { childList: true, attributes: true, attributeFilter: ['hidden'] })
   window.addEventListener('resize', () => (last = -2))
   setInterval(() => {

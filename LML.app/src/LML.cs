@@ -386,7 +386,10 @@ partial class Player : Form
         switch (m["cmd"])
         {
         case "exportLyrics":
-            using (var picker = new SaveFileDialog { Filter = "LRC lyrics (*.lrc)|*.lrc", FileName = Path.GetFileName(m["name"]) })
+            var lrcName = System.Text.RegularExpressions.Regex.Replace(m["name"] ?? "", @"\.lrc$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            // Song titles may hold characters Windows rejects in file names (/ : ? " < > |).
+            lrcName = lrcName.Trim('.', ' ').Length == 0 ? "lyrics" : Clean(lrcName);
+            using (var picker = new SaveFileDialog { Filter = "LRC lyrics (*.lrc)|*.lrc", FileName = lrcName + ".lrc" })
             {
                 if (picker.ShowDialog() == DialogResult.OK)
                     File.WriteAllText(picker.FileName, m["value"], Encoding.UTF8);

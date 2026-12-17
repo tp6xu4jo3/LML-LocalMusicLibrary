@@ -370,11 +370,18 @@ const homePins = (() => {
       stored.artists = [...new Set(get('artists').map(x => x === old ? next : x))].filter(Boolean)
       persist()
     },
-    reorder(kind,records) {
-      const pins=get(kind)
-      stored[kind]=records.map(x=>x.id).filter(id=>pins.includes(id))
-      persist()
-      return records
+    // Dragging a pinned card changes only the pin order; dragging an unpinned card reorders
+    // the unpinned cards while pinned ones keep their library slots.
+    reorder(kind,records,ordered,moved) {
+      const pins=get(kind), pinned=x=>pins.includes(x.id)
+      if(pinned(moved)){
+        stored[kind]=ordered.filter(pinned).map(x=>x.id)
+        persist()
+        return records
+      }
+      const rest=ordered.filter(x=>!pinned(x))
+      let n=0
+      return records.map(x=>pinned(x) ? x : rest[n++])
     },
     order(kind, records, id) {
       const pinned = get(kind)
@@ -433,7 +440,7 @@ function orderedCards(d, records, kind, resolve){
   const ordered=[...d.parent.children].map(el=>resolve(el.dataset.v))
   if(ordered.length!==records.length || new Set(ordered).size!==records.length || ordered.some(x=>!x))return records
   if(d.parent.closest('.catalog,.sortLists'))return ordered
-  return homePins.reorder(kind,ordered)
+  return homePins.reorder(kind,records,ordered,resolve(d.row.dataset.v))
 }
 
 let searchCategory = 'songs'

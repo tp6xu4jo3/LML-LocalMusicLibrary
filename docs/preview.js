@@ -9,10 +9,16 @@ window.previewHost = (() => {
       : art.get(path.split('/').pop()) || design(2)
   const emit = (data) => notify({ data: structuredClone(data) })
   const show = () => emit({ library: db, missing: [] })
+  // Mirrors the host's Detach: empty albums disappear and stale playlist covers are cleared.
   function remove(ids) {
     db.tracks = db.tracks.filter((t) => !ids.includes(t.id))
+    db.singles = db.singles.filter((id) => !ids.includes(id))
     db.albums.forEach((a) => (a.entries = a.entries.filter((e) => !ids.includes(e.trackId))))
-    db.playlists.forEach((l) => (l.trackIds = l.trackIds.filter((id) => !ids.includes(id))))
+    db.albums = db.albums.filter((a) => a.entries.length)
+    db.playlists.forEach((l) => {
+      l.trackIds = l.trackIds.filter((id) => !ids.includes(id))
+      if (!db.albums.some((a) => a.id === l.coverAlbum)) l.coverAlbum = null
+    })
   }
   async function postMessage(m) {
     switch (m.cmd) {
@@ -73,8 +79,9 @@ window.previewHost = (() => {
           },
         })
       case 'download': {
-        for(let i=1;i<=3;i++){emit({status:'模擬下載',position:i,total:3});await new Promise(r=>setTimeout(r,350))}
-        return emit({done:true,results:[],notice:'模擬下載完成，未下載實際音檔'})
+        for(let i=1;i<=3;i++){emit({status:'模擬下載',position:i,total:3,added:0,skipped:0});await new Promise(r=>setTimeout(r,350))}
+        emit({done:true,results:[],skipped:0,position:3,total:3,kind:m.kind})
+        return emit({notice:'模擬下載完成，未下載實際音檔'})
       }
       case 'mini':
         return emit({ mini: mini.hidden })
@@ -106,12 +113,14 @@ window.previewHost = (() => {
         else for (const t of db.tracks) t.title = JSON.parse(m.value)[t.id] || t.title
         break
       case 'changeArtist':
-        if (m.name) {
+        if (m.mode === 'rename') {
           for (const t of [...db.tracks, ...db.albums]) if (t.artist === m.artist) t.artist = m.name
           emit({ renamedArtist: m.artist, newName: m.name })
         } else {
-          remove(JSON.parse(m.tracks))
-          db.albums = []
+          // Host semantics: "artist" only clears the name; "sources" removes the artist's sources.
+          delete db.artistCovers[m.artist]
+          if (m.mode === 'sources') remove(JSON.parse(m.tracks))
+          else for (const t of [...db.tracks, ...db.albums]) if (t.artist === m.artist) t.artist = ''
           go('home')
         }
         break

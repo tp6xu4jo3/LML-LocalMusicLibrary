@@ -980,7 +980,7 @@ function finishDrag(cancel = false) {
   if (!cancel && d.row.isConnected && d.from !== Array.from(d.parent.children).indexOf(d.row)) {
     const ids = Array.from(d.parent.children, (r) => r.dataset.v)
     if (d.row.classList.contains('album')) {
-      db.albums=orderedCards(d,db.albums,'albums',id=>group('albums',id)).reverse()
+      db.albums=orderedCards(d,db.albums.slice().reverse(),'albums',id=>group('albums',id)).reverse()
       save('albums')
     } else if (d.lists) {
       db.playlists = orderedCards(d,db.playlists,'playlists',id=>group('playlists',id))
