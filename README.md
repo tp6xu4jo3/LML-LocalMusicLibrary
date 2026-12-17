@@ -27,12 +27,38 @@
 
 [下載 LML.ipa](https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/releases/latest/download/LML.ipa) · [查看建置結果](https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/actions/workflows/ios.yml)
 
-使用免費 Apple 帳號側載，不需購買 Mac。IPA 需由 AltStore Classic 簽署後才能開啟。
+使用免費 Apple 帳號即可安裝。首次設定需要 Windows 電腦和 USB 線，之後可直接在 iPhone 上續簽。
 
-1. 在 Windows 安裝 iTunes 與 [AltServer](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows)。用 USB 連接 iPhone，點「信任」並在 iTunes 啟用 Wi-Fi 同步。
-2. 從工作列 AltServer 選 **Install AltStore**，選擇 iPhone 並在 AltServer 登入自己的 Apple 帳號。依提示到「設定 → 一般 → VPN 與裝置管理」信任開發者，並在「隱私權與安全性」啟用開發者模式。
-3. 從 [GitHub Releases](https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/releases/tag/v2.1.0) 將 `LML.ipa` 存入 iPhone「檔案」。在 AltStore Classic 的 **My Apps → ＋** 選取 IPA。更新時使用相同帳號覆蓋安裝。
-4. 免費簽署效期 7 天。讓 iPhone 與執行 AltServer 的電腦保持同一 Wi-Fi，開啟背景重新整理。到期前也可在 My Apps 按 **Refresh All**。[續簽說明](https://faq.altstore.io/altstore-classic/your-altstore)
+### 安裝 SideStore 與 LML
+
+1. **準備裝置**　在 Windows 安裝 [iTunes](https://apps.microsoft.com/detail/9pb2mz1zmb1s) 和 [iloader](https://github.com/nab138/iloader/releases/latest)（選 Windows MSI）。在 iPhone 連上 Wi-Fi，從 App Store 安裝 **LocalDevVPN**。
+2. **接線安裝**　用 USB 連接 iPhone，解鎖並點「信任」。開啟 iloader，登入 Apple 帳號，選取你的 iPhone，按 **Install SideStore (Stable)**。
+3. **信任開發者**　在 iPhone 前往「設定 → 一般 → VPN 與裝置管理」，選擇自己的 Apple 帳號並信任。再到「設定 → 隱私權與安全性 → 開發者模式」開啟，依提示重新啟動並確認。
+4. **首次續簽**　打開 LocalDevVPN，按 **Connect** 並允許加入 VPN 設定。開啟 SideStore，登入與 iloader 相同的帳號，在 **My Apps** 點 SideStore 旁的 **7 DAYS**。成功後即可拔線。
+5. **安裝 LML**　保持 Wi-Fi 和 LocalDevVPN 連線，用 Safari 將上方的 `LML.ipa` 下載到「檔案」。在 SideStore 的 **My Apps → ＋** 選取該檔案。日後更新時，使用相同帳號覆蓋安裝即可。
+
+[SideStore 安裝前準備](https://docs.sidestore.io/docs/installation/prerequisites) · [官方安裝教學](https://docs.sidestore.io/docs/installation/install)
+
+### 設定自動續簽
+
+免費簽署有效期為 **7 天**。建議設定每天自動執行一次，選擇手機通常會連上 Wi-Fi 的時段，電腦可以關機。
+
+1. 在 iPhone 開啟「捷徑 → 自動化 → ＋ → 特定時間」，選擇「每天」和「立即執行」，再新增空白自動化操作。
+2. 依序加入下列動作。等待時間可依網路速度調整。
+
+   | 順序 | 捷徑動作 |
+   | --- | --- |
+   | 1 | 設定 VPN → 連接 LocalDevVPN |
+   | 2 | 等待 5 秒 |
+   | 3 | 搜尋 SideStore → **Refresh All Apps** |
+   | 4 | 等待 30 秒 |
+   | 5 | 設定 VPN → 中斷 LocalDevVPN |
+
+3. 儲存後手動執行一次，允許必要權限，再到 **My Apps** 確認 SideStore 和 LML 的剩餘天數。
+
+**若自動續簽失敗**，請在到期前連上 Wi-Fi、開啟 LocalDevVPN，再到 SideStore 的 **My Apps → Refresh All** 手動續簽。若 SideStore 已過期無法開啟，請重新接線用 iloader 安裝 SideStore。
+
+### iPhone 音樂下載
 
 iPhone 的「下載」可選擇從「檔案」匯入，或用內建 yt-dlp 處理公開的 YouTube Music 單曲、專輯、播放清單。下載時請保持 App 開啟。iOS 使用 M4A，尚未支援 Android 的 USB 傳輸與全格式轉檔。部分連結可能受平台限制。
 
