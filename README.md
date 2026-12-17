@@ -7,7 +7,8 @@
 <p align="center">
 <a href="https://tp6xu4jo3.github.io/LML-LocalMusicLibrary/">線上試聽</a>　·　
 <a href="https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/releases/latest/download/LML-Setup.exe">下載 Windows 版</a>　·　
-<a href="https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/releases/latest/download/LML.apk">下載 Android 版</a>
+<a href="https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/releases/latest/download/LML.apk">下載 Android 版</a>　·　
+<a href="https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/releases/latest/download/LML.ipa">下載 iOS 版</a>
 </p>
 
 ## 關於 LML
@@ -24,7 +25,7 @@
 
 ## iPhone 安裝（Windows）
 
-[查看 IPA 建置狀態](https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/actions/workflows/ios.yml) · 建置驗證通過後，`LML.ipa` 會出現在 v2.1 的 Assets。
+[下載 LML.ipa](https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/releases/latest/download/LML.ipa) · [查看建置結果](https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/actions/workflows/ios.yml)
 
 使用免費 Apple 帳號側載，不需購買 Mac。IPA 需由 AltStore Classic 簽署後才能開啟。
 

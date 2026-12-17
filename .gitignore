@@ -21,3 +21,4 @@ node_modules/
 .vs/
 Thumbs.db
 .DS_Store
+/iOS/LML.ipa
