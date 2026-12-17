@@ -49,7 +49,8 @@ main {
   display: block;
   height: auto;
   min-height: 174px;
-  padding: 21px 0 18px;
+  /* The hero bleeds to the screen edges (desktop rule); keep its text on the page margin. */
+  padding: 21px var(--pad) 18px;
   background: radial-gradient(ellipse at 72% 44%, #14232e, transparent 75%);
 }
 .hero h1 {
@@ -61,8 +62,10 @@ main {
   letter-spacing: 0;
 }
 .hero .actions {
-  display: flex;
+  /* Only as wide as its buttons: the library wave starts where this row ends. */
+  display: inline-flex;
   flex-wrap: wrap;
+  max-width: 100%;
   margin: 20px 0 0;
   gap: 8px;
 }
