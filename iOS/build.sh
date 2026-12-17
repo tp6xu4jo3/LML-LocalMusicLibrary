@@ -17,7 +17,9 @@ python3 -m zipfile -e "$RUNNER_TEMP/ca.whl" packages
 cp downloader.py packages/
 mkdir -p Web/sample
 cp ../docs/sample/album.json Web/sample/
-python3 -m pip install --target "$RUNNER_TEMP/encoder" --only-binary=:all: imageio-ffmpeg==0.6.0
+# Pinned wheels for Intel and Apple silicon build hosts.
+echo 'imageio-ffmpeg==0.6.0 --hash=sha256:9d2baaf867088508d4a3458e61eeb30e945c4ad8016025545f66c4b5aaef0a61 --hash=sha256:b1ae3173414b5fc5f538a726c4e48ea97edc0d2cdc11f103afee655c463fa742' > "$RUNNER_TEMP/encoder.txt"
+python3 -m pip install --target "$RUNNER_TEMP/encoder" --only-binary=:all: --no-deps --require-hashes -r "$RUNNER_TEMP/encoder.txt"
 encoder=$(find "$RUNNER_TEMP/encoder" -type f -name 'ffmpeg-macos*' | head -1)
 chmod +x "$encoder"
 for song in ../docs/sample/*.opus; do

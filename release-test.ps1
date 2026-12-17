@@ -1,3 +1,4 @@
+#Requires -Version 7.3
 # Build local desktop and Android packages from the same revision.
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true

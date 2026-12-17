@@ -35,8 +35,8 @@ targets:
       OTHER_LDFLAGS: "$(inherited) -lsqlite3 -framework JavaScriptCore"
       LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
       PRODUCT_BUNDLE_IDENTIFIER: local.lml.player
-      MARKETING_VERSION: 2.1.0
-      CURRENT_PROJECT_VERSION: 12
+      MARKETING_VERSION: 2.1.1
+      CURRENT_PROJECT_VERSION: 13
       SWIFT_VERSION: '5.0'
     info:
       path: Info.plist
@@ -46,5 +46,5 @@ targets:
           CFBundlePrimaryIcon:
             CFBundleIconFiles: [LMLIcon]
         UIBackgroundModes: [audio]
-        CFBundleShortVersionString: '2.1.0'
-        CFBundleVersion: '12'
+        CFBundleShortVersionString: '2.1.1'
+        CFBundleVersion: '13'

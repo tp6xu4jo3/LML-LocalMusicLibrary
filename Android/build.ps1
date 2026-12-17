@@ -1,3 +1,4 @@
+#Requires -Version 7.3
 param([switch]$NewSigningKey)
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
@@ -27,6 +28,14 @@ try {
      $env:LML_PASS=[Net.NetworkCredential]::new('',(Get-Content signing/key.dpapi | ConvertTo-SecureString)).Password
      java -jar "$tools/lib/apksigner.jar" sign --ks $ks --ks-pass env:LML_PASS --out "$dir/LML.apk" "$dir/aligned.apk"
      java -jar "$tools/lib/apksigner.jar" verify --verbose "$dir/LML.apk"
+     # Never replace the installer with a package missing its code, resources or runtime.
+     $apk=[IO.Compression.ZipFile]::OpenRead("$dir/LML.apk")
+     try{
+      $names=$apk.Entries.FullName
+      foreach($need in 'classes.dex','resources.arsc','AndroidManifest.xml','assets/index.html','assets/catalog.sql','lib/arm64-v8a/libpython.so'){
+       if($names -notcontains $need){throw "APK missing $need"}
+      }
+     }finally{$apk.Dispose()}
      Copy-Item "$dir/LML.apk" LML.apk -Force
      $code=([xml](Get-Content AndroidManifest.xml -Raw)).manifest.versionCode
      @{code=[int]$code} | ConvertTo-Json | Set-Content version.json

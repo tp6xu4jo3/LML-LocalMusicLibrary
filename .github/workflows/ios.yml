@@ -9,9 +9,17 @@ on:
         options: [macos-26-intel, macos-26, macos-15]
   push:
     branches: [main]
-    paths: ['iOS/**', 'Storage/**', '.github/workflows/ios.yml', 'Android/ui/**', 'LML.app/ui/**']
+    # Releases are published only from version tags, so every installer in a release
+    # comes from the commit the tag names.
+    tags: ['v*']
+    paths: ['iOS/**', 'Storage/**', '.github/workflows/ios.yml', 'Android/ui/**', 'LML.app/ui/**',
+            'Android/res/**', 'docs/sample/**']
 permissions:
   contents: read
+# A newer main build replaces an older one; a tag build always finishes.
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 jobs:
   build:
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
@@ -20,6 +28,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check release number
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          grep -qx "      MARKETING_VERSION: ${GITHUB_REF_NAME#v}" iOS/project.yml
       - name: Build iPhone application
         working-directory: iOS
         run: bash build.sh
@@ -31,7 +43,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -39,14 +51,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: LML-iOS
-      - name: Verify and publish v2.1
+      - name: Verify and publish to the tag's release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -eu
           unzip -tq LML.ipa
           unzip -p LML.ipa Payload/LML.app/LML > app
           file app | grep 'Mach-O.*arm64'
-          gh release upload v2.1.0 LML.ipa --repo "$GITHUB_REPOSITORY" --clobber
-          digest=$(gh release view v2.1.0 --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|select(.name=="LML.ipa")|.digest')
+          gh release upload "$TAG" LML.ipa --repo "$GITHUB_REPOSITORY" --clobber
+          digest=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|select(.name=="LML.ipa")|.digest')
           test "$digest" = "sha256:$(sha256sum LML.ipa | cut -d' ' -f1)"
