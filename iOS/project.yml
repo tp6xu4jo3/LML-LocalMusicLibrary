@@ -10,6 +10,7 @@ targets:
       - LMLIcon@3x.png
       - Catalog.swift
       - Downloads.swift
+      - Spectrum.swift
       - path: Web
         type: folder
         buildPhase: resources

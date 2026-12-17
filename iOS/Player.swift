@@ -18,7 +18,8 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     let downloads = Downloads()
     private var db: Record = ["tracks": [Record](), "albums": [Record](), "playlists": [Record](), "singles": [String](), "artistCovers": [String:String]()]
     private var tracks: [Record] { db["tracks"] as? [Record] ?? [] }
-    private var ready = false, wanted = false, resumeAfter = false
+    private var ready = false, wanted = false, resumeAfter = false, visual = false
+    private var spectrum: Spectrum?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         let config = WKWebViewConfiguration()
@@ -37,7 +38,10 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         let page = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Web")!
         view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
         try? AVAudioSession.sharedInstance().setCategory(.playback)
-        Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.status() }
+        Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            self?.status()
+            self?.analyze()
+        }
         let controls = MPRemoteCommandCenter.shared()
         controls.playCommand.addTarget { _ in self.setPlaying(true); return .success }
         controls.pauseCommand.addTarget { _ in self.setPlaying(false); return .success }
@@ -165,6 +169,24 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         guard let p = player, ready, UIApplication.shared.applicationState == .active else { return }
         call("statusUpdate",[current,p.isPlaying,p.currentTime*1000,p.duration*1000,random,loop])
     }
+    // Decode beside the player only while the page shows a moving visual for a playing song.
+    private func analyze() {
+        guard visual, ready, UIApplication.shared.applicationState == .active, let p = player, p.isPlaying, let url = p.url else {
+            spectrum?.close()
+            spectrum = nil
+            return
+        }
+        if let s = spectrum, s.url != url || abs(s.position - p.currentTime) > 0.18 {
+            s.close()
+            spectrum = nil
+        }
+        if let s = spectrum { s.sync(p.currentTime); return }
+        let s = Spectrum(url: url, position: p.currentTime) { [weak self] frame in
+            guard let self = self, self.spectrum != nil else { return }
+            self.view.evaluateJavaScript("LML.next='" + frame + "'")
+        }
+        spectrum = s
+    }
     private func start(_ id: String) {
         guard tracks.contains(where:{$0["id"] as? String == id}), UUID(uuidString:id) != nil else { return }
         do {
@@ -231,6 +253,9 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
                 start(id)
                 if let ms=m["offset"] as? Double {seek(ms/1000)}
                 if m["paused"] as? Bool == true {setPlaying(false)}
+            case "visual":
+                visual=m["on"] as? Bool ?? false
+                analyze()
             case "queue":call("showQueue",[order.isEmpty ? NSNull() as Any : order as Any])
             case "jump":start(id)
             case "next":step(1)

@@ -7,8 +7,12 @@ const LML = {
       ['從檔案匯入',()=>this.send('import')]
     ])
   },
-  visual(){},
-  frame(){return ''},
+  next:'',
+  visual(on){
+    if(!on)this.next=''
+    this.send('visual',JSON.stringify({on:!!on}))
+  },
+  frame(){return this.next},
   cover(name){return name?.startsWith('data:image/jpeg;base64,') ? name : null},
   update(library){
     receive(library)
