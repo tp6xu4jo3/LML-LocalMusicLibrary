@@ -172,6 +172,12 @@ public class Home extends Activity {
           visibility();
           reload();
         }
+
+        // A killed renderer would otherwise take the whole app, playback included, down with it.
+        public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+          if (v == web && !isDestroyed()) recreate();
+          return true;
+        }
       }
     );
     web.loadUrl(BASE + "index.html");

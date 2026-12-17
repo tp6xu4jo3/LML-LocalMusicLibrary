@@ -20,7 +20,7 @@ public class Playback extends Service {
   final PlayOrder order = new PlayOrder();
   final List<String> queue = order.queue;
   int index, repeat;
-  boolean shuffle, ready, playing, resume;
+  boolean shuffle, ready, playing, resume, starting;
 
   String id() {
     return queue.isEmpty() ? null : queue.get(index);
@@ -119,7 +119,11 @@ public class Playback extends Service {
         shuffle,
         i.getStringArrayListExtra("order")
       );
+      starting = true;
       load(i.getIntExtra("offset", 0), i.getBooleanExtra("paused", false));
+    } else if (queue.isEmpty()) {
+      getSystemService(NotificationManager.class).cancel(1);
+      stopSelf();
     } else if ("toggle".equals(a)) toggle();
     else if ("next".equals(a)) step(1);
     else if ("prev".equals(a)) step(-1);
@@ -249,9 +253,10 @@ public class Playback extends Service {
   }
 
   void update() {
-    JSONObject t = lib.tracks.get(id());
-    if (t == null) return;
-    String title = t.optString("title"), artist = t.optString("artist");
+    String id = id();
+    JSONObject t = lib == null || id == null ? null : lib.tracks.get(id);
+    if (t == null && !starting) return;
+    String title = t == null ? "" : t.optString("title"), artist = t == null ? "" : t.optString("artist");
     session.setMetadata(
       new MediaMetadata.Builder()
         .putString(MediaMetadata.METADATA_KEY_TITLE, title)
@@ -298,7 +303,14 @@ public class Playback extends Service {
       .addAction(button("next", android.R.drawable.ic_media_next, "下一首"))
       .setOnlyAlertOnce(true)
       .build();
-    startForeground(1, n);
+    if (playing || starting) try {
+      startForeground(1, n);
+      starting = false;
+      return;
+    } catch (IllegalStateException e) {
+      starting = false;
+    }
+    getSystemService(NotificationManager.class).notify(1, n);
   }
 
   public void onDestroy() {

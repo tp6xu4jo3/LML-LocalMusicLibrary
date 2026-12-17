@@ -18,7 +18,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     let downloads = Downloads()
     private var db: Record = ["tracks": [Record](), "albums": [Record](), "playlists": [Record](), "singles": [String](), "artistCovers": [String:String]()]
     private var tracks: [Record] { db["tracks"] as? [Record] ?? [] }
-    private var ready = false
+    private var ready = false, wanted = false, resumeAfter = false
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         let config = WKWebViewConfiguration()
@@ -39,11 +39,63 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         try? AVAudioSession.sharedInstance().setCategory(.playback)
         Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.status() }
         let controls = MPRemoteCommandCenter.shared()
-        controls.playCommand.addTarget { _ in self.player?.play(); return .success }
-        controls.pauseCommand.addTarget { _ in self.player?.pause(); return .success }
+        controls.playCommand.addTarget { _ in self.setPlaying(true); return .success }
+        controls.pauseCommand.addTarget { _ in self.setPlaying(false); return .success }
+        controls.togglePlayPauseCommand.addTarget { _ in self.setPlaying(self.player?.isPlaying != true); return .success }
         controls.nextTrackCommand.addTarget { _ in self.step(1); return .success }
         controls.previousTrackCommand.addTarget { _ in self.step(-1); return .success }
+        controls.changePlaybackPositionCommand.addTarget { event in
+            guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            self.seek(e.positionTime)
+            return .success
+        }
+        let center = NotificationCenter.default
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in self?.interruption(note) }
+        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+            self?.setPlaying(false)
+        }
         return true
+    }
+    private func interruption(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        if type == .began {
+            resumeAfter = wanted
+            wanted = false
+            nowPlaying()
+            status()
+        } else {
+            let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            if resumeAfter && options.contains(.shouldResume) { setPlaying(true) }
+            resumeAfter = false
+        }
+    }
+    private func setPlaying(_ on: Bool) {
+        if on {
+            try? AVAudioSession.sharedInstance().setActive(true)
+            player?.play()
+        } else { player?.pause() }
+        wanted = player?.isPlaying == true
+        nowPlaying()
+        status()
+    }
+    private func seek(_ seconds: Double) {
+        player?.currentTime = seconds
+        nowPlaying()
+        status()
+    }
+    private func nowPlaying() {
+        guard let p = player, let track = tracks.first(where: {$0["id"] as? String == current}) else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = [MPMediaItemPropertyTitle: track["title"] as? String ?? "", MPMediaItemPropertyArtist: track["artist"] as? String ?? "", MPMediaItemPropertyPlaybackDuration: p.duration, MPNowPlayingInfoPropertyElapsedPlaybackTime: p.currentTime, MPNowPlayingInfoPropertyPlaybackRate: p.isPlaying ? 1.0 : 0.0]
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        ready = false
+        webView.reload()
     }
     func call(_ function: String, _ args: [Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: args) else { return }
@@ -51,7 +103,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         do {
-            catalog = try Catalog(root)
+            catalog = try catalog ?? Catalog(root)
             if let existing = try catalog.load() {
                 db = existing
             } else if FileManager.default.fileExists(atPath:index.path) {
@@ -114,15 +166,15 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         call("statusUpdate",[current,p.isPlaying,p.currentTime*1000,p.duration*1000,random,loop])
     }
     private func start(_ id: String) {
-        guard let track=tracks.first(where:{$0["id"] as? String == id}), UUID(uuidString:id) != nil else { return }
+        guard tracks.contains(where:{$0["id"] as? String == id}), UUID(uuidString:id) != nil else { return }
         do {
             let audio=try AVAudioPlayer(contentsOf:root.appendingPathComponent(id))
             try AVAudioSession.sharedInstance().setActive(true)
             player=audio
             current=id
             audio.delegate=self
-            audio.play()
-            MPNowPlayingInfoCenter.default().nowPlayingInfo=[MPMediaItemPropertyTitle:track["title"] as? String ?? "",MPMediaItemPropertyPlaybackDuration:audio.duration]
+            wanted=audio.play()
+            nowPlaying()
             status()
         } catch {call("toast",["此音檔無法播放"])}
     }
@@ -133,6 +185,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     func audioPlayerDidFinishPlaying(_ player:AVAudioPlayer, successfully flag:Bool) {
         if loop==2 {start(current)}
         else if loop==1 || current != order.last {step(1)}
+        else {wanted=false;nowPlaying()}
     }
     func documentPicker(_ controller:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]) {
         for file in urls {
@@ -176,14 +229,14 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
                 order=m["order"] as? [String] ?? (random ? original.shuffled() : original)
                 if order.isEmpty {order=original}
                 start(id)
-                if let ms=m["offset"] as? Double {player?.currentTime=ms/1000}
-                if m["paused"] as? Bool == true {player?.pause()}
+                if let ms=m["offset"] as? Double {seek(ms/1000)}
+                if m["paused"] as? Bool == true {setPlaying(false)}
             case "queue":call("showQueue",[order.isEmpty ? NSNull() as Any : order as Any])
             case "jump":start(id)
             case "next":step(1)
             case "prev":step(-1)
-            case "toggle":if player?.isPlaying == true {player?.pause()} else {player?.play()}
-            case "seek":player?.currentTime=(m["ms"] as? Double ?? 0)/1000
+            case "toggle":setPlaying(player?.isPlaying != true)
+            case "seek":seek((m["ms"] as? Double ?? 0)/1000)
             case "repeat":loop=(loop+1)%3
             case "shuffle":random.toggle();order=random ? original.shuffled() : original
             case "save","deleteRecords":
