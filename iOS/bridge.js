@@ -11,7 +11,7 @@ const LML = {
   frame(){return ''},
   cover(name){return name?.startsWith('data:image/jpeg;base64,') ? name : null},
   update(library){
-    receive(library,11,11)
+    receive(library)
     const button=document.querySelector('#tools .get')
     if(button)button.innerHTML=icon('download')+'下載'
     focusMotion(true)

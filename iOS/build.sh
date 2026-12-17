@@ -1,8 +1,9 @@
 #!/bin/bash
 set -eo pipefail
 export RUNNER_TEMP="$(mktemp -d)"
-export HOMEBREW_NO_AUTO_UPDATE=1
-command -v xcodegen || brew install xcodegen
+curl --retry 3 -fLsS https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+echo "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+ditto -x -k "$RUNNER_TEMP/xcodegen.zip" "$RUNNER_TEMP"
 python3 prepare.py
 curl --retry 3 -fLsS https://github.com/beeware/Python-Apple-support/releases/download/3.13-b19/Python-3.13-iOS-support.b19.tar.gz -o "$RUNNER_TEMP/python.tgz"
 echo "f1d27dc103e12726381d23e564dca490ebd5ded1ef3d207dce8cdd2deff1dbb7  $RUNNER_TEMP/python.tgz" | shasum -a 256 -c -
@@ -24,7 +25,7 @@ for song in ../docs/sample/*.opus; do
 done
 sips -z 120 120 ../Android/res/drawable/symbol.png --out LMLIcon@2x.png
 sips -z 180 180 ../Android/res/drawable/symbol.png --out LMLIcon@3x.png
-xcodegen generate
+"$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
 xcodebuild -quiet -project LML.xcodeproj -scheme LML -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 mkdir -p Payload
 ditto build/Build/Products/Release-iphoneos/LML.app Payload/LML.app
