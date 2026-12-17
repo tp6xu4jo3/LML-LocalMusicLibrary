@@ -348,9 +348,9 @@ public class Home extends Activity {
             library = next;
             Playback service = Playback.instance;
             if (service != null && service.id() != null) {
-              if (next.tracks.containsKey(service.id())) {
+              if (next.view.tracks.containsKey(service.id())) {
                 String current = service.id();
-                service.order.retain(next.tracks.keySet());
+                service.order.retain(next.view.tracks.keySet());
                 service.index = service.queue.indexOf(current);
                 service.lib = next;
                 service.update();
@@ -358,7 +358,7 @@ public class Home extends Activity {
             }
             render();
             if (
-              next.tracks.isEmpty() &&
+              next.view.tracks.isEmpty() &&
               next.base == null &&
               next.edit == null &&
               !prefs.getBoolean("demo", false)
@@ -417,10 +417,10 @@ public class Home extends Activity {
         } else {
           Playback player = Playback.instance;
           if (player != null && player.id() != null) {
-            if (!lib.tracks.containsKey(player.id())) stopService(new Intent(this, Playback.class));
+            if (!lib.view.tracks.containsKey(player.id())) stopService(new Intent(this, Playback.class));
             else {
               String id = player.id();
-              player.order.retain(lib.tracks.keySet());
+              player.order.retain(lib.view.tracks.keySet());
               player.index = player.queue.indexOf(id);
               player.lib = lib;
             }
@@ -569,14 +569,14 @@ public class Home extends Activity {
         break;
       }
       case "lyrics":
-        change(() -> library.tracks.get(data.getString("id")).put("lyrics", data.getString("value")));
+        change(() -> library.live(data.getString("id")).put("lyrics", data.getString("value")));
         break;
       case "play":
         ArrayList<String> ids = new ArrayList<>();
         JSONArray list = data.getJSONArray("ids");
         for (int i = 0; i < list.length(); i++) {
           String id = list.getString(i);
-          if (library.tracks.containsKey(id)) ids.add(id);
+          if (library.view.tracks.containsKey(id)) ids.add(id);
         }
         if (ids.isEmpty()) return;
         int index = Math.max(0, ids.indexOf(data.optString("id")));

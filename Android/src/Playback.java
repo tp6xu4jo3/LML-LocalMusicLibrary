@@ -56,9 +56,11 @@ public class Playback extends Service {
         if (change == AudioManager.AUDIOFOCUS_GAIN) {
           if (resume) play();
         } else {
-          boolean was = playing;
-          pause();
-          resume = was && change != AudioManager.AUDIOFOCUS_LOSS;
+          // After a short loss (call, navigation prompt) stay a foreground service: Android 15
+          // gives audio focus back only to apps in the foreground or running one.
+          boolean was = playing, brief = change != AudioManager.AUDIOFOCUS_LOSS;
+          pause(was && brief);
+          resume = was && brief;
         }
       })
       .build();
@@ -213,22 +215,32 @@ public class Playback extends Service {
   void play() {
     resume = false;
     if (!ready) return;
+    // Become a foreground service before asking for focus. Taps on the notification, the lock
+    // screen or a headset button are allowed to do this from the background.
+    starting = true;
     update();
     if (audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
       player.start();
       playing = true;
       update();
-    } else Toast.makeText(this, "目前無法取得播放權限", Toast.LENGTH_SHORT).show();
+    } else {
+      Toast.makeText(this, "目前無法取得播放權限", Toast.LENGTH_SHORT).show();
+      stopForeground(STOP_FOREGROUND_DETACH);
+    }
   }
 
   void pause() {
+    pause(false);
+  }
+
+  void pause(boolean stayForeground) {
     resume = false;
     if (!ready) return;
     if (playing) player.pause();
     playing = false;
     update();
     remember();
-    stopForeground(STOP_FOREGROUND_DETACH);
+    if (!stayForeground) stopForeground(STOP_FOREGROUND_DETACH);
   }
 
   void remember() {
@@ -254,7 +266,7 @@ public class Playback extends Service {
 
   void update() {
     String id = id();
-    JSONObject t = lib == null || id == null ? null : lib.tracks.get(id);
+    JSONObject t = lib == null || id == null ? null : lib.view.tracks.get(id);
     if (t == null && !starting) return;
     String title = t == null ? "" : t.optString("title"), artist = t == null ? "" : t.optString("artist");
     session.setMetadata(

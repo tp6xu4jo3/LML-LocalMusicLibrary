@@ -135,11 +135,16 @@ final class Imports {
         }
         String file = hash + "." + ext, path = "Audio/" + file;
         String id = demo ? sample.getString("id") : uid();
-        for (JSONObject known : lib.tracks.values()) if (
-          path.equals(lib.files.get(known.getString("id"))) ||
-          (demo && sample.getString("hash").equals(known.optString("hash")))
-        ) id = known.getString("id");
-        if (!lib.tracks.containsKey(id)) {
+        JSONArray library = lib.db.getJSONArray("tracks");
+        JSONObject paths = lib.root.getJSONObject("files");
+        for (int k = 0; k < library.length(); k++) {
+          JSONObject known = library.getJSONObject(k);
+          if (
+            path.equals(paths.optString(known.getString("id"))) ||
+            (demo && sample.getString("hash").equals(known.optString("hash")))
+          ) id = known.getString("id");
+        }
+        if (lib.live(id) == null) {
           store(temp, path, hash, file);
           String key = demo ? sample.getString("hash") : hash;
           JSONObject t = new JSONObject()
@@ -227,7 +232,9 @@ final class Imports {
     }
     String hash = hex(digest.digest());
     JSONObject song = null;
-    for (JSONObject t : lib.tracks.values()) {
+    JSONArray songs = lib.db.getJSONArray("tracks");
+    for (int k = 0; k < songs.length(); k++) {
+      JSONObject t = songs.getJSONObject(k);
       JSONArray videos = t.optJSONArray("videos");
       if (hash.equals(t.optString("hash"))) song = t;
       if (videos != null) for (int i = 0; i < videos.length(); i++) if (

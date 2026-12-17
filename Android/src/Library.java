@@ -14,11 +14,21 @@ final class Library {
   final ContentResolver resolver;
   final Uri tree;
   final Catalog catalog;
-  // docs is read from the WebView thread; tracks, files and covers are replaced as whole snapshots
-  // so the UI and the playback service never see a half-rebuilt library.
+  // root/db belong to the io thread. The UI, the WebView and the playback service read only
+  // View: copies of the songs and their paths, published together after each save.
+  static final class View {
+    final Map<String, JSONObject> tracks;
+    final Map<String, String> files, covers;
+
+    View(Map<String, JSONObject> tracks, Map<String, String> files, Map<String, String> covers) {
+      this.tracks = Collections.unmodifiableMap(tracks);
+      this.files = Collections.unmodifiableMap(files);
+      this.covers = Collections.unmodifiableMap(covers);
+    }
+  }
+
   final Map<String, Uri> docs = Collections.synchronizedMap(new HashMap<>());
-  volatile Map<String, JSONObject> tracks = Collections.emptyMap();
-  volatile Map<String, String> files = Collections.emptyMap(), covers = Collections.emptyMap();
+  volatile View view = new View(new HashMap<>(), new HashMap<>(), new HashMap<>());
   JSONObject root, db;
   String base, edit;
   int installed;
@@ -99,7 +109,7 @@ final class Library {
     JSONArray list = db.getJSONArray("tracks");
     for (int i = 0; i < list.length(); i++) {
       JSONObject t = list.getJSONObject(i);
-      songs.put(t.getString("id"), t);
+      songs.put(t.getString("id"), new JSONObject(t.toString()));
     }
     Map<String, String> paths = new HashMap<>();
     JSONObject stored = root.getJSONObject("files");
@@ -117,22 +127,19 @@ final class Library {
         a.optString("cover", "")
       );
     }
-    files = Collections.unmodifiableMap(paths);
-    covers = Collections.unmodifiableMap(art);
-    tracks = Collections.unmodifiableMap(songs);
+    view = new View(songs, paths, art);
   }
 
-  // Imports add songs one by one; publish each as a new snapshot instead of editing the live map.
+  // The live song record on the io thread; changes become visible to readers after save().
+  JSONObject live(String id) throws Exception {
+    JSONArray list = db.getJSONArray("tracks");
+    for (int i = 0; i < list.length(); i++) if (id.equals(list.getJSONObject(i).optString("id"))) return list.getJSONObject(i);
+    return null;
+  }
+
   void addTrack(JSONObject t, String path) throws Exception {
-    String id = t.getString("id");
-    root.getJSONObject("files").put(id, path);
+    root.getJSONObject("files").put(t.getString("id"), path);
     db.getJSONArray("tracks").put(t);
-    Map<String, JSONObject> songs = new LinkedHashMap<>(tracks);
-    songs.put(id, t);
-    Map<String, String> paths = new HashMap<>(files);
-    paths.put(id, path);
-    files = Collections.unmodifiableMap(paths);
-    tracks = Collections.unmodifiableMap(songs);
   }
 
   // Drops only references whose track no longer exists, so an old snapshot can still be opened.
@@ -184,7 +191,7 @@ final class Library {
   }
 
   Uri song(String id) {
-    String path = files.get(id);
+    String path = view.files.get(id);
     return path == null ? null : docs.get(path);
   }
 
@@ -201,7 +208,7 @@ final class Library {
 
   Uri cover(JSONObject t) {
     String id = t.optString("id"), key = t.optString("cover", "");
-    if (key.isEmpty() || key.equals("null")) key = covers.getOrDefault(id, "");
+    if (key.isEmpty() || key.equals("null")) key = view.covers.getOrDefault(id, "");
     if (key.isEmpty() || key.equals("null")) key = db
       .optJSONObject("artistCovers")
       .optString(t.optString("artist"), "");
@@ -314,13 +321,13 @@ final class Library {
     Set<String> removed = new HashSet<>();
     for (int i = 0; i < ids.length(); i++) {
       String id = ids.getString(i);
-      if (!tracks.containsKey(id)) throw new IOException("歌曲已變更，請重新整理");
+      if (!view.tracks.containsKey(id)) throw new IOException("歌曲已變更，請重新整理");
       removed.add(id);
     }
     JSONArray next = data.getJSONArray("tracks");
     Set<String> remaining = new HashSet<>();
     for (int i = 0; i < next.length(); i++) remaining.add(next.getJSONObject(i).getString("id"));
-    Set<String> expected = new HashSet<>(tracks.keySet());
+    Set<String> expected = new HashSet<>(view.tracks.keySet());
     expected.removeAll(removed);
     if (!remaining.equals(expected)) throw new IOException("歌曲已變更，請重新整理");
     JSONObject files = root.getJSONObject("files");
