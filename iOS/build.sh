@@ -14,12 +14,9 @@ curl -fLsS --retry 3 https://files.pythonhosted.org/packages/6d/39/5eec3296860b9
 echo "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f  $RUNNER_TEMP/ca.whl" | shasum -a 256 -c -
 python3 -m zipfile -e "$RUNNER_TEMP/ca.whl" packages
 cp downloader.py packages/
-command -v ffmpeg || brew install ffmpeg
 mkdir -p Web/sample
 cp ../docs/sample/album.json Web/sample/
-for song in ../docs/sample/*.opus; do
-  ffmpeg -nostdin -loglevel error -y -i "$song" -vn -c:a aac -b:a 160k "Web/sample/$(basename "$song" .opus).m4a"
-done
+cp ../docs/sample/*.opus Web/sample/
 sips -z 120 120 ../Android/res/drawable/symbol.png --out LMLIcon@2x.png
 sips -z 180 180 ../Android/res/drawable/symbol.png --out LMLIcon@3x.png
 xcodegen generate

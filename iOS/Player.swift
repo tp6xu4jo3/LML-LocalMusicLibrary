@@ -78,7 +78,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
             for (i,song) in songs.enumerated() {
                 guard let file=song["file"] as? String else {continue}
                 let key=UUID().uuidString
-                let source=folder.appendingPathComponent(file).deletingPathExtension().appendingPathExtension("m4a")
+                let source=folder.appendingPathComponent(file)
                 let target=root.appendingPathComponent(key)
                 try FileManager.default.copyItem(at:source,to:target)
                 copied.append(target)
