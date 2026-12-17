@@ -10,6 +10,7 @@ function syncPhone(mode, params = {}) {
 // Close dialogs only through their explicit controls, including during sync.
 modal.addEventListener('cancel', (e) => e.preventDefault())
 function onHostMessage({ data: d }) {
+  if (d.revision && catalogData) catalogData.modified = d.revision
   if (d.lyricKey) return Lyrics.loaded(d.lyricKey,d.lyricText)
   if (d.miniMinimized) {
     hideMiniControls()

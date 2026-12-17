@@ -87,81 +87,16 @@ function chooser() {
       '</div><button class="pill" data-a="apply">完成</button>',
   )
 }
-let coverDraft = null
-function coverEditor(kind, folder, title, image) {
-  const label = { album: '專輯', artist: '藝人', song: '歌曲' }[kind]
-  coverDraft = { folder, kind }
-  const picks = Array.from(
-    { length: 6 },
-    (_, i) =>
-      '<button data-a="presetCover" data-v="' +
-      i +
-      '" aria-label="原創封面 ' +
-      (i + 1) +
-      '" aria-pressed="false"><img src="' +
-      design(i) +
-      '"></button>',
-  ).join('')
-  dialog(
-    '更換' + label + '封面',
-    '<section class="coverEditor ' +
-      kind +
-      '"><img class="coverPreview" src="' +
-      image +
-      '"><b class="cut">' +
-      esc(title) +
-      '</b><small>原創封面</small><div class="coverGrid">' +
-      picks +
-      '</div><button class="localImage" data-a="localImage">' +
-      icon('download') +
-      '從本機上傳</button><button class="pill" data-a="applyCover" disabled>儲存</button></section>',
-  )
-}
-function previewCover(draft, src, index = -1) {
-  if (draft !== coverDraft || !modal.open || !$('.coverPreview')) return
-  draft.image = src
-  draft.index = index
-  $('.coverPreview').src = src
-  $$('.coverGrid button').forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)))
-  $('.localImage').classList.toggle('active', index === -1)
-  $('[data-a=applyCover]').disabled = false
-}
 function pickCover(draft) {
-  const file = document.createElement('input')
-  file.type = 'file'
-  file.accept = 'image/png,image/jpeg,image/webp'
-  file.onchange = async () => {
-    if (!file.files.length) return
-    try {
-      const img = await createImageBitmap(file.files[0]),
-        c = document.createElement('canvas'),
-        size = Math.min(img.width, img.height)
-      c.width = c.height = Math.min(1400, size)
-      c.getContext('2d').drawImage(
-        img,
-        (img.width - size) / 2,
-        (img.height - size) / 2,
-        size,
-        size,
-        0,
-        0,
-        c.width,
-        c.height,
-      )
-      img.close()
-      const jpeg = c.toDataURL('image/jpeg', 0.92)
+  chooseCover(jpeg => {
       if (draft === playlistDraft && modal.open && $('[data-a=playlistUpload]')) {
         draft.cover = null
         draft.preview = jpeg
         artAlbum = ''
         modal.querySelectorAll('.pick img').forEach((el) => el.classList.remove('active'))
         updateListUpload()
-      } else previewCover(draft, jpeg)
-    } catch {
-      toast('無法讀取圖片，請選擇 JPG、PNG 或 WebP')
     }
-  }
-  file.click()
+  })
 }
 let batchLabel = ''
 function progressText(d) {

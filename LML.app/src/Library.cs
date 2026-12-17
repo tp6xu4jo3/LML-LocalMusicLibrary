@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -248,7 +249,7 @@ partial class Player
             WriteDb(db, true);
         }
     }
-    void SaveLists(string value, string uploadId = null, string image = null)
+    long SaveLists(string value, string uploadId = null, string image = null)
     {
         lock (dbLock)
         {
@@ -268,6 +269,7 @@ partial class Player
                 }
             }
             WriteDb(db, true);
+            return db.modified;
         }
     }
     void BatchTracks(string mode, string value)
@@ -293,18 +295,39 @@ partial class Player
             WriteDb(db);
         }
     }
-    void EditTrack(string id, string title, string artist)
+    void EditMetadata(Library changes, string type, string key, string jpeg)
     {
         lock (dbLock)
         {
             var db = ReadDb();
-            var t = db.tracks.Single(x => x.id == id);
-            if (String.IsNullOrWhiteSpace(title) ||
-                (String.IsNullOrWhiteSpace(artist) && !String.IsNullOrWhiteSpace(t.artist)))
-                throw new Exception("請填寫歌曲名稱與藝人");
-            t.title = t.name = title.Trim();
-            t.artist = (artist ?? "").Trim();
-            WriteDb(db);
+            if (changes.modified != db.modified)
+                throw new Exception("曲庫已變更，請重新整理後再編輯");
+            var tracks = db.tracks.ToDictionary(t => t.id);
+            foreach (var update in changes.tracks)
+            {
+                var t = tracks[update.id];
+                if (!String.IsNullOrWhiteSpace(update.title) && update.title != t.title)
+                    t.title = t.name = update.title;
+                t.artist = update.artist;
+            }
+            db.artistCovers = changes.artistCovers;
+            db.albums = changes.albums;
+            db.singles = changes.singles;
+            var albums = new HashSet<string>(db.albums.Select(a => a.id));
+            foreach (var list in db.playlists)
+                if (!albums.Contains(list.coverAlbum)) list.coverAlbum = null;
+            if (!String.IsNullOrEmpty(jpeg))
+            {
+                var bytes = Convert.FromBase64String(jpeg);
+                using (var stream = new MemoryStream(bytes))
+                using (var img = Image.FromStream(stream, true, true))
+                    if (img.Width > 1600 || img.Height > 1600) throw new Exception("圖片尺寸過大");
+                var cover = StoreCover(bytes);
+                if (type == "tracks") tracks[key].cover = cover;
+                else if (type == "artist") db.artistCovers[key] = cover;
+                else db.albums.Single(a => a.id == key).cover = cover;
+            }
+            WriteDb(db, true);
         }
     }
     static void Detach(Library db, HashSet<string> ids)
@@ -462,21 +485,6 @@ partial class Player
             File.Move(temp, path);
         }
         return name;
-    }
-    void SetCover(string albumId, byte[] bytes, string kind = "album")
-    {
-        lock (dbLock)
-        {
-            var db = ReadDb();
-            var name = StoreCover(bytes);
-            if (kind == "song")
-                db.tracks.Single(t => t.id == albumId).cover = name;
-            else if (kind == "artist")
-                db.artistCovers[albumId] = name;
-            else
-                db.albums.Single(a => a.id == albumId).cover = name;
-            WriteDb(db, kind != "song");
-        }
     }
     static string ConvertAudio(string source, string fmt)
     {

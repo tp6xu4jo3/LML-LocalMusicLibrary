@@ -400,6 +400,7 @@ partial class Player : Form
                 var library = ReadDb();
                 library.tracks.Single(t=>t.id==m["id"]).lyrics=m["value"];
                 WriteDb(library,true);
+                Post(new { revision = library.modified });
             }
             Post(new {notice="歌詞已儲存"});
             break;
@@ -436,7 +437,7 @@ partial class Player : Form
                 Post(new { notice = "播放清單封面已更新" });
             }
             else
-                SaveLists(m["value"]);
+                Post(new { revision = SaveLists(m["value"]) });
             break;
         case "batchTracks":
             if (busy)
@@ -465,10 +466,13 @@ partial class Player : Form
             string output = await Task.Run(() => Decode(original));
             Post(new { original, output });
             break;
-        case "editSong":
-            EditTrack(m["id"], m["title"], m["artist"]);
+        case "metadata":
+            if (busy) throw new Exception("請先等候下載完成");
+            EditMetadata(Json.Deserialize<Library>(m["value"]), m["type"], m["key"], m["jpeg"]);
+            if (m["type"] == "artist" && m["id"] != m["key"])
+                Post(new { renamedArtist = m["id"], newName = m["key"] });
             await RefreshLibrary();
-            Post(new { notice = "已更新歌曲資料" });
+            Post(new { notice = "已更新資料" });
             break;
         case "deleteSource":
             if (busy)
@@ -539,18 +543,6 @@ partial class Player : Form
             }
             Post(new { notice = m["mode"] == "album" ? "已刪除專輯，所有音源均已保留"
                                                      : "已刪除專輯，音源已移至資源回收筒" });
-            break;
-        case "cover":
-            byte[] bytes = Convert.FromBase64String(m["image"]);
-            using (var stream = new MemoryStream(bytes)) using (var img =
-                                                                    Image.FromStream(stream, true, true))
-            {
-                if (img.Width > 1600 || img.Height > 1600)
-                    throw new Exception("圖片尺寸過大");
-                SetCover(m["folder"], bytes, m["kind"]);
-            }
-            await RefreshLibrary();
-            Post(new { coverSaved = true });
             break;
         case "download":
             if (busy)

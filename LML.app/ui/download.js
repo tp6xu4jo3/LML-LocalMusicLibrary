@@ -31,7 +31,7 @@ function downloads() {
         ? ''
         : '<small>儲存至</small><select id="folder"><option value="">自動建立或加入同名項目</option>' +
           items.map((a, i) => '<option value="' + i + '">' + esc(a.title) + '</option>').join('') +
-          '</select><input id="custom" placeholder="名稱留空時，使用來源名稱" maxlength="65">'
+          '</select><input id="custom" placeholder="填入' + (kind === 'Albums' ? '專輯' : '播放清單') + '名稱 若名稱留空即使用來源" maxlength="65">'
     if (kind !== 'Playlists')
       $('#destination').insertAdjacentHTML(
         'beforeend',

@@ -78,7 +78,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
             for (i,song) in songs.enumerated() {
                 guard let file=song["file"] as? String else {continue}
                 let key=UUID().uuidString
-                let source=folder.appendingPathComponent(file)
+                let source=folder.appendingPathComponent(file).deletingPathExtension().appendingPathExtension("m4a")
                 let target=root.appendingPathComponent(key)
                 try FileManager.default.copyItem(at:source,to:target)
                 copied.append(target)
@@ -182,6 +182,18 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
             case "shuffle":random.toggle();order=random ? original.shuffled() : original
             case "save","deleteRecords":
                 for k in ["tracks","albums","singles","playlists","artistCovers"] where m[k] != nil {next[k]=m[k]}
+                if let preset=m["preset"] as? Record, let type=preset["type"] as? String,
+                   let key=preset["id"] as? String, let jpeg=preset["jpeg"] as? String {
+                    let url="data:image/jpeg;base64,"+jpeg
+                    if type=="artist" {
+                        var covers=next["artistCovers"] as? [String:String] ?? [:]
+                        covers[key]=url
+                        next["artistCovers"]=covers
+                    } else if var items=next[type] as? [Record], let index=items.firstIndex(where:{$0["id"] as? String == key}) {
+                        items[index]["cover"]=url
+                        next[type]=items
+                    }
+                }
                 let before=tracks
                 try save(next)
                 if action=="deleteRecords" {

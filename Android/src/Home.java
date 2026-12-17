@@ -616,6 +616,7 @@ public class Home extends Activity {
           for (String name : new String[] { "playlists", "albums", "tracks", "singles", "artistCovers" }) if (
             data.has(name)
           ) library.db.put(name, data.get(name));
+          if (data.has("preset")) preset(data.getJSONObject("preset"));
         });
         break;
       default:

@@ -69,11 +69,13 @@ const members = (l) => l.files.map((f) => songs.find((s) => s.file === f)).filte
 let singles = [],
   artistSingles = false
 let trackCredits = new Map()
+let catalogData
 function library({ library: db, missing, importTools }) {
   if (choosing) {
     modal.close()
     resetSelection()
   }
+  catalogData = db
   const prev = route === 'album' ? albums[selected]?.id : route === 'list' ? lists[selected]?.id : null
   const unavailable = new Set(missing)
   trackCredits = new Map(db.tracks.map((t) => [t.id, t.artist]))
@@ -276,7 +278,7 @@ function manageSelection(a, anchor) {
       '已選 ' + ids.length + ' 首',
       [
         ['bulkAdd', '加入播放清單'],
-        ['bulkRename', '編輯歌曲名稱'],
+        ['bulkRename', '編輯'],
         route === 'list' && ['bulkRemove', '從這份播放清單移除'],
         ['bulkDelete', '刪除音源', '', true],
       ],
@@ -285,34 +287,7 @@ function manageSelection(a, anchor) {
   } else if (a === 'bulkAdd') {
     addDialog(ids)
   } else if (a === 'bulkRename') {
-    dialog(
-      '編輯歌曲名稱',
-      '<div class="batchFields">' +
-        tracks
-          .map(
-            (t) =>
-              '<label><small>' +
-              esc(t.artist) +
-              ' · ' +
-              esc(t.title) +
-              '</small><input maxlength="160" data-id="' +
-              esc(t.file) +
-              '" value="' +
-              esc(t.title) +
-              '"></label>',
-          )
-          .join('') +
-        '</div><button class="pill" data-a="bulkSave">儲存變更</button>',
-    )
-  } else if (a === 'bulkSave') {
-    const titles = {}
-    for (const el of $$('.batchFields input')) {
-      const name = el.value.trim()
-      if (!name) return el.focus()
-      if (songs.find((t) => t.file === el.dataset.id)?.title !== name) titles[el.dataset.id] = name
-    }
-    closeSelection()
-    if (Object.keys(titles).length) send('batchTracks', { mode: 'rename', value: JSON.stringify(titles) })
+    editMetadata('tracks', ids)
   } else if (a === 'bulkRemove' && route === 'list') {
     dialog(
       '移出 ' + ids.length + ' 首歌曲？',
@@ -500,11 +475,13 @@ function render() {
     const aa = albums.filter(a => matchesQuery(q,a.title,a.artist))
     const ar = artists.filter(a => matchesQuery(q,a.name))
     const ll = lists.filter(a => matchesQuery(q,a.title))
-    page.innerHTML = '<br>' + heading('搜尋結果', btn('home','x','清除搜尋','round')) +
-      heading('歌曲 · ' + shown.length) + rows(shown) +
-      heading('藝人 · ' + ar.length) + (ar.length ? artistStrip(ar) : '<p class="empty">無符合項目</p>') +
-      heading('專輯 · ' + aa.length) + (aa.length ? albumGrid(aa) : '<p class="empty">無符合項目</p>') +
-      heading('播放清單 · ' + ll.length) + (ll.length ? ll.map(x => listCard(x,lists.indexOf(x))).join('') : '<p class="empty">無符合項目</p>')
+    const result = searchResults([
+      ['songs','歌曲',shown,()=>rows(shown)],
+      ['albums','專輯',aa,()=>albumGrid(aa)],
+      ['artists','藝人',ar,()=>artistStrip(ar)],
+      ['lists','播放清單',ll,()=>ll.map(x=>listCard(x,lists.indexOf(x))).join('')],
+    ])
+    page.innerHTML = '<br>' + heading('搜尋結果', result.tabs + btn('home','x','清除搜尋','round')) + result.body
     return
   }
   if (route === 'home') {

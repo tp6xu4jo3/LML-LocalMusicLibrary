@@ -115,18 +115,20 @@ window.previewHost = (() => {
           go('home')
         }
         break
-      case 'editSong':
-        Object.assign(
-          db.tracks.find((t) => t.id === m.id),
-          { title: m.title, artist: m.artist },
-        )
+      case 'metadata': {
+        const patch = JSON.parse(m.value)
+        for(const t of patch.tracks)Object.assign(db.tracks.find(x=>x.id===t.id), t, {name:t.title})
+        db.albums=patch.albums
+        db.singles=patch.singles
+        db.artistCovers=patch.artistCovers
+        if(m.jpeg){
+          art.set(m.key,'data:image/jpeg;base64,'+m.jpeg)
+          if(m.type==='artist')db.artistCovers[m.key]=m.key
+          else db[m.type].find(t=>t.id===m.key).cover=m.key
+        }
+        if(m.type==='artist' && m.id!==m.key)emit({renamedArtist:m.id,newName:m.key})
         break
-      case 'cover':
-        art.set(m.folder, 'data:image/jpeg;base64,' + m.image)
-        if (m.kind === 'artist') db.artistCovers[m.folder] = m.folder
-        else [...db.albums, ...db.tracks].find((x) => x.id === m.folder).cover = m.folder
-        emit({ coverSaved: true })
-        break
+      }
       case 'decode':
         return emit({ notice: '瀏覽器無法播放此音檔' })
       default:

@@ -52,26 +52,16 @@ function now() {
     esc(s.title) +
     '</b><small>' +
     artistLink(s.artist) +
+    (s.album.id ? ' · <span class="artistLink" data-a="album" data-v="' +
+      albums.findIndex(a=>a.id===s.album.id) + '">' + esc(s.album.title) + '</span>' : '') +
     '</small></span>'
   $('#total').textContent = time(s.seconds)
+  stage.classList.remove('artHidden')
   stage.innerHTML =
     '<canvas class="wave"></canvas>' +
+    btn('songMore', 'more', '歌曲選項', 'round stageMore',s.id) +
     btn('stage', 'x', '返回', 'round') +
-    '<div><img src="' +
-    songArt(s) +
-    '"><h2 class="cut">' +
-    esc(s.title) +
-    '</h2><small>' +
-    artistLink(s.artist) +
-    '　·　' +
-    (s.album.id
-      ? '<span class="artistLink" data-a="album" data-v="' +
-        albums.findIndex((a) => a.id === s.album.id) +
-        '">' +
-        esc(s.album.title) +
-        '</span>'
-      : esc(s.album.title)) +
-    '</small></div>'
+    '<div class="stageArt"><img src="' + songArt(s) + '"></div>'
   $$('.row').forEach((r) => r.classList.toggle('active', r.dataset.file === s.file))
 }
 function setup() {

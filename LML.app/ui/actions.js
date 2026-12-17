@@ -52,6 +52,10 @@ function action(a, i, anchor) {
       render()
       $('.soloFilter').focus({ preventScroll: true })
       break
+    case 'searchTab':
+      searchCategory = anchor.dataset.v
+      render()
+      return
     case 'pinMode':
       homePins.start(anchor.dataset.v)
       render()
@@ -237,20 +241,18 @@ function action(a, i, anchor) {
       options(
         selected,
         [
-          ['renameArtist', '更改藝人名稱'],
-          ['artistCover', '更換藝人封面'],
+          ['editArtist', '編輯'],
           ['askArtist', '刪除藝人', '', true],
         ],
         anchor,
       )
       break
-    case 'renameArtist':
+    case 'editArtist':
+      editMetadata('artist',[selected],artists.find(a=>a.name===selected).image)
+      break
     case 'askArtist':
       if (busy) return toast('請等待下載完成')
-      if (route === 'artist') artistDialog(selected, a === 'renameArtist')
-      break
-    case 'artistCover':
-      coverEditor('artist', selected, selected, artists.find((a) => a.name === selected).image)
+      if (route === 'artist') artistDialog(selected)
       break
     case 'songMore':
       songMenu(i, anchor)
@@ -266,52 +268,15 @@ function action(a, i, anchor) {
       else if (matches.length) dialog('跳轉到專輯','<div class="menuItems">'+matches.map(x=>'<button data-a="album" data-v="'+albums.indexOf(x)+'">'+esc(x.title)+'</button>').join('')+'</div>')
       break
     }
-    case 'songCover':
-      coverEditor('song', songs[i].file, songs[i].title, songArt(songs[i]))
-      break
-    case 'presetCover':
-      previewCover(coverDraft, design(i), i)
-      break
-    case 'localImage':
-      pickCover(coverDraft)
-      break
-    case 'applyCover': {
-      if (!coverDraft?.image || !modal.open) return
-      const { folder, kind, index, image } = coverDraft
-      const jpeg = index === -1 ? image : design(index, true)
-      send('cover', { folder, kind, image: jpeg.split(',')[1] })
-      coverDraft = null
-      modal.close()
-      break
-    }
     case 'unlink':
       lists[selected].files = lists[selected].files.filter((f) => f !== songs[i].file)
       save()
       modal.close()
       render()
       break
-    case 'editSong': {
-      const s = songs[i]
-      dialog(
-        '編輯歌曲',
-        '<small>歌曲名稱</small><input id="trackTitle" maxlength="160" value="' +
-          esc(s.title) +
-          '"><small>藝人</small><input id="trackArtist" maxlength="120" placeholder="未指定藝人" value="' +
-          esc(s.artist) +
-          '"><button class="pill" data-a="saveSong" data-v="' +
-          i +
-          '">儲存</button>',
-      )
+    case 'editSong':
+      editMetadata('tracks',[songs[i].file],songArt(songs[i]))
       break
-    }
-    case 'saveSong': {
-      const title = $('#trackTitle').value.trim(),
-        artist = $('#trackArtist').value.trim()
-      if (!title || (!artist && songs[i].artist)) return $(title ? '#trackArtist' : '#trackTitle').focus()
-      modal.close()
-      send('editSong', { id: songs[i].file, title, artist })
-      break
-    }
     case 'askDelete':
       askDelete(i)
       break
@@ -359,8 +324,7 @@ function action(a, i, anchor) {
         options(
           albums[selected].title,
           [
-            ['renameAlbum', '更改專輯名稱'],
-            ['cover', '更換專輯封面'],
+            ['editAlbum', '編輯'],
             ['askAlbum', '刪除專輯', '', true],
           ],
           anchor,
@@ -369,29 +333,14 @@ function action(a, i, anchor) {
         options(
           lists[selected].title,
           [
-            ['edit', '編輯名稱與封面'],
+            ['edit', '編輯'],
             ['delete', '刪除播放清單', '', true],
           ],
           anchor,
         )
       break
-    case 'renameAlbum': {
-      if (busy || route !== 'album') break
-      const album = albums[selected]
-      dialog('更改專輯名稱',
-        '<label>專輯名稱<input id="albumName" maxlength="160" value="' +
-        esc(album.title) + '"></label><button class="pill" id="renameAlbumSave">儲存</button>')
-      $('#renameAlbumSave').onclick = () => {
-        const title = $('#albumName').value.trim()
-        if (!title) return $('#albumName').focus()
-        modal.close()
-        send('editAlbum', { id: album.id, title })
-      }
-      $('#albumName').select()
-      break
-    }
-    case 'cover':
-      coverEditor('album', albums[selected].id, albums[selected].title, albums[selected].image)
+    case 'editAlbum':
+      editMetadata('albums',[albums[selected].id],albums[selected].image)
       break
     case 'dismiss':
       modal.close()
@@ -420,10 +369,9 @@ function action(a, i, anchor) {
       break
   }
 }
-function options(title, items) {
-  const rows=items.filter(Boolean).map(([action,name,value='',danger=false])=>({action,name,value,danger}))
-  dialog(title,actionMenu(rows,({action,name,value},style)=>
-    '<button class="'+style+'" data-a="'+action+'" data-v="'+esc(String(value))+'">'+esc(name)+'</button>'))
+function options(title, items, anchor) {
+  actionPopup(anchor, items.filter(Boolean).map(([key,name,value='',danger]) =>
+    [name, () => action(key, +value, anchor), danger]))
 }
 function songMenu(i, anchor, jump = true) {
   const song = songs[i]
@@ -431,8 +379,7 @@ function songMenu(i, anchor, jump = true) {
     song.title,
     [
       ['add', '加入播放清單', i],
-      ['editSong', '編輯歌名與藝人', i],
-      ['songCover', '更換歌曲封面', i],
+      ['editSong', '編輯', i],
       jump && artists.some(x=>x.name===song.artist) && ['songArtist','跳轉到藝人',i],
       jump && albums.some(x=>x.entries.some(e=>e.trackId===song.file)) && ['songAlbum','跳轉到專輯',i],
       route === 'list' && lists[selected]?.files.includes(song.file) && ['unlink', '從這份播放清單移除', i],
@@ -462,7 +409,7 @@ function sourceEffects(ids, excluded) {
   if (count) effects.push('單曲將少 ' + count + ' 首')
   return effects
 }
-function artistDialog(artist, rename) {
+function artistDialog(artist) {
   const records = albums.filter((a) => a.artist === artist)
   const ids = new Set()
   for (const [id, credit] of trackCredits) if (credit === artist) ids.add(id)
@@ -481,10 +428,7 @@ function artistDialog(artist, rename) {
     credited +
     ' 首署名歌曲</p>'
   const removeLabel = records.length ? '刪除藝人、專輯及音源' : '刪除藝人及音源'
-  const content = rename
-    ? '<label>新藝人名稱<input id="artistName" maxlength="120" autocomplete="off"></label>' +
-      '<small class="artistNote">同步更新歌曲與專輯的藝人名稱。同名藝人將合併，優先保留既有藝人封面。</small>'
-    : '<label class="albumOption"><input type="radio" name="artistMode" value="artist" checked>' +
+  const content = '<label class="albumOption"><input type="radio" name="artistMode" value="artist" checked>' +
       '<span><strong>只刪除藝人</strong><small>移除藝人頁面和藝人封面，清除這位藝人的署名。保留專輯、音源和播放清單。</small></span></label>' +
       '<label class="albumOption"><input type="radio" name="artistMode" value="sources"' +
       (missing ? ' disabled' : '') +
@@ -501,40 +445,26 @@ function artistDialog(artist, rename) {
       effects.join('<br>') +
       '</section>'
   dialog(
-    rename ? '更改藝人名稱' : '刪除藝人',
+    '刪除藝人',
     summary +
       content +
       '<div class="actions"><button data-a="dismiss">取消</button><button id="confirmArtist" class="pill' +
-      (rename ? '' : ' danger') +
+      ' danger' +
       '">' +
-      (rename ? '儲存' : '只刪除藝人') +
+      '只刪除藝人' +
       '</button></div>',
   )
-  const confirm = $('#confirmArtist'),
-    input = $('#artistName')
-  if (rename) {
-    input.value = artist
-    input.select()
-    input.onkeydown = (e) => {
-      if (e.key === 'Enter' && !e.isComposing) {
-        e.preventDefault()
-        confirm.click()
-      }
-    }
-  } else {
+  const confirm = $('#confirmArtist')
     for (const option of $$('input[name=artistMode]'))
       option.onchange = () => {
         const all = option.value === 'sources'
         modal.querySelector('.albumImpact').hidden = !all || !effects.length
         confirm.textContent = all ? removeLabel : '只刪除藝人'
       }
-  }
   confirm.onclick = () => {
     if (busy || phoneRunning || !modal.open || route !== 'artist' || selected !== artist) return
-    const mode = rename ? 'rename' : $('input[name=artistMode]:checked')?.value
-    const name = input?.value.trim() || ''
-    if (rename && !name) return input.focus()
-    if (rename && name === artist) return modal.close()
+    const mode = $('input[name=artistMode]:checked')?.value
+    const name = ''
     if (mode === 'sources' && missing) return
     if (mode === 'sources' && ids.has(current?.file)) {
       audio.pause()
@@ -725,7 +655,7 @@ document.onclick = (e) => {
     return
   }
   const el = e.target.closest('[data-a]')
-  if (el?.closest('.actionMenu')) modal.close()
+  if (!el && stage.contains(e.target) && !e.target.closest('img,button,.verses')) stage.classList.toggle('artHidden')
   if (el) action(el.dataset.a, +el.dataset.v, el)
 }
 $('.brand').onclick = () => go('home')
@@ -733,6 +663,7 @@ $('header').onmousedown = (e) => {
   if (e.target.tagName === 'HEADER' && !e.button) send(e.detail === 2 ? 'max' : 'drag')
 }
 query.oninput = () => {
+  searchCategory = "songs"
   resetSelection()
   stage.hidden = true
   render()

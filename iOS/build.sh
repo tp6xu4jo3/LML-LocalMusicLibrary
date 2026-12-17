@@ -16,7 +16,12 @@ python3 -m zipfile -e "$RUNNER_TEMP/ca.whl" packages
 cp downloader.py packages/
 mkdir -p Web/sample
 cp ../docs/sample/album.json Web/sample/
-cp ../docs/sample/*.opus Web/sample/
+python3 -m pip install --target "$RUNNER_TEMP/encoder" --only-binary=:all: imageio-ffmpeg==0.6.0
+encoder=$(find "$RUNNER_TEMP/encoder" -type f -name 'ffmpeg-macos*' | head -1)
+chmod +x "$encoder"
+for song in ../docs/sample/*.opus; do
+  "$encoder" -nostdin -loglevel error -y -i "$song" -vn -c:a aac -b:a 160k "Web/sample/$(basename "$song" .opus).m4a"
+done
 sips -z 120 120 ../Android/res/drawable/symbol.png --out LMLIcon@2x.png
 sips -z 180 180 ../Android/res/drawable/symbol.png --out LMLIcon@3x.png
 xcodegen generate

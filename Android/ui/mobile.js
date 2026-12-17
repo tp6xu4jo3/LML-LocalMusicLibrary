@@ -323,10 +323,13 @@ function draw() {
       const ar = artists.filter(a=>matchesQuery(subject,a.name))
       const aa = db.albums.filter(a=>matchesQuery(subject,a.title,a.artist))
       const ll = db.playlists.filter(a=>matchesQuery(subject,a.title))
-      html = backBtn + head('搜尋「'+subject+'」') + head('歌曲 · '+ids.length) + rows(ids) +
-        head('藝人 · '+ar.length) + artistStrip(ar) +
-        head('專輯 · '+aa.length) + albumGrid(aa) +
-        head('播放清單 · '+ll.length) + ll.map(listCard).join('')
+      const result = searchResults([
+        ['songs','歌曲',ids,()=>rows(ids)],
+        ['albums','專輯',aa,()=>albumGrid(aa)],
+        ['artists','藝人',ar,()=>artistStrip(ar)],
+        ['lists','播放清單',ll,()=>ll.map(listCard).join('')],
+      ])
+      html = backBtn + head('搜尋結果',result.tabs) + result.body
     }
   }
   page.innerHTML = html
@@ -621,35 +624,12 @@ function setupPicks(fn) {
       }),
   )
 }
-function preset() {
-  const artist = route === 'artist',
-    o = artist ? artists.find((a) => a.name === subject) : group(route, subject)
-  let n = null
-  show(
-    artist ? '更換藝人封面' : '更換專輯封面',
-    '<div class="coverSample">' +
-      img(artist ? o.art : art(o)) +
-      '</div>' +
-      pickButtons(n) +
-      label('option', '儲存', 'pill'),
-    () => {
-      if (n === null) return
-      modal.close()
-      send('preset', { type: route, id: subject, jpeg: design(n, true).split(',')[1] })
-    },
-  )
-  $('dialog .pill').disabled = true
-  setupPicks((i) => {
-    n = i
-    $('.coverSample img').src = design(n)
-    $('dialog .pill').disabled = false
-  })
-}
 function editor(o = null, ids = []) {
   const files = o ? o.trackIds : ids
   const choices = db.albums
     .filter((a) => a.cover && a.entries.some((e) => files.includes(e.trackId)))
     .reverse()
+  let localImage = ''
   let choice = o?.cover
     ? null
     : choices.some((a) => a.id === o?.coverAlbum)
@@ -660,7 +640,7 @@ function editor(o = null, ids = []) {
     '<input id="listName" maxlength="55" placeholder="播放清單名稱" value="' +
       esc(o?.title || '') +
       '">' +
-      pickButtons(choice, choices) +
+      pickButtons(choice, choices) + '<button class="localImage">從本機上傳</button>' +
       label('option', '儲存', 'pill'),
     () => {
       const name = $('#listName').value.trim()
@@ -680,14 +660,21 @@ function editor(o = null, ids = []) {
       }
       if (!o) db.playlists.push(item)
       modal.close()
-      save('playlists')
+      send('save',{playlists:db.playlists,...(localImage?{preset:{type:'playlists',id:item.id,jpeg:localImage}}:{})})
       if (!o && !ids.length) {
         go('playlists', item.id)
         chooseSongs()
       }
     },
   )
-  setupPicks((i) => (choice = i))
+  const upload = modal.querySelector('.localImage')
+  upload.onclick = () => chooseCover(url=>{
+    localImage = url.split(',')[1]
+    choice = null
+    upload.innerHTML = '<img width="34" src="'+url+'"> 已選擇本機封面'
+    modal.querySelectorAll('.pick .active').forEach(el=>el.classList.remove('active'))
+  })
+  setupPicks(i=>{choice=i;localImage='';upload.textContent='從本機上傳'})
   $('#listName').focus()
 }
 function chooseSongs() {
@@ -727,36 +714,24 @@ function chooseSongs() {
     },
   )
 }
-function edit() {
+function edit(anchor) {
   if (route === 'artist')
-    return menu(subject, [
-      ['原創封面', preset],
-      ['從本機選擇', () => pickLocal('artist', subject)],
-      ['重新命名', () => renameArtist(subject)],
+    return actionPopup(anchor, [
+      ['編輯', () => editMetadata('artist',[subject],artists.find(a=>a.name===subject).art)],
       ['刪除藝人', () => removeArtist(subject)],
     ])
   const key = route,
     o = group(key, subject)
   if (key === 'albums')
-    return menu(o.title, [
-      ['原創封面', preset],
-      ['從本機選擇', () => pickLocal('albums', subject)],
+    return actionPopup(anchor, [
+      ['編輯', () => editMetadata('albums',[subject],art(o))],
       ['刪除專輯', () => menu('刪除「' + o.title + '」？', [
         ['只刪除專輯，保留音源', () => removeRecords([], [o.id])],
         ['連同所有音源刪除', () => removeRecords(o.entries.map(e => e.trackId), [o.id])],
       ])],
-      [
-        '重新命名',
-        () =>
-          promptName('重新命名', o.title, (s) => {
-            o.title = s
-            save(key)
-          }),
-      ],
     ])
-  menu(o.title, [
-    ['編輯播放清單', () => editor(o)],
-    ['從本機選擇封面', () => pickLocal('playlists', o.id)],
+  actionPopup(anchor, [
+    ['編輯', () => editor(o)],
     [
       '刪除播放清單',
       () =>
@@ -799,34 +774,12 @@ function toast(s) {
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => (el.hidden = true), 2100)
 }
-function options(ids, inQueue = false, fromRow = false) {
+function options(anchor, ids, inQueue = false, fromRow = false) {
   const items = [
     ['加入播放清單', () => addSongs(ids)],
     ['刪除音源', () => removeRecords(ids)],
   ]
-  if (ids.length > 1)
-    items.push([
-      '批次更改名稱',
-      () => {
-        show(
-          '編輯歌曲',
-          ids
-            .map(
-              (id) => '<input class="bulkName" maxlength="150" value="' + esc(title(tracks.get(id))) + '">',
-            )
-            .join('') + label('option', '儲存', 'pill'),
-          () => {
-            $$('.bulkName').forEach((field, n) => {
-              if (field.value.trim()) tracks.get(ids[n]).title = field.value.trim()
-            })
-            modal.close()
-            save('tracks')
-          },
-        )
-      },
-    ])
-  if (ids.length === 1)
-    items.push(['從本機選擇封面', () => pickLocal('tracks', ids[0])], ['編輯歌曲', () => renameSong(ids[0])])
+  items.push(['編輯', () => editMetadata('tracks',ids,cover(tracks.get(ids[0])))])
   if (fromRow && ids.length === 1) {
     const t = tracks.get(ids[0])
     if (artists.some(a=>a.name===t.artist)) items.push(['跳轉到藝人',()=>go('artist',t.artist)])
@@ -849,7 +802,7 @@ function options(ids, inQueue = false, fromRow = false) {
         ]),
     ])
   }
-  menu(choosing ? '已選 ' + ids.length + ' 首' : title(tracks.get(ids[0])), items)
+  actionPopup(anchor, items)
 }
 document.onclick = (e) => {
   if (performance.now() < blockClick) return
@@ -919,8 +872,13 @@ document.onclick = (e) => {
     case 'lyrics':
       Lyrics.toggle()
       break
+    case 'searchTab':
+      searchCategory = v
+      draw()
+      return
     case 'search':
-      promptName('搜尋歌曲、專輯或藝人', '', (q) => go('results', q))
+      searchCategory = 'songs'
+      promptName('搜尋歌曲、專輯、藝人或播放清單', '', (q) => go('results', q))
       break
     case 'queue':
       send(a)
@@ -948,7 +906,7 @@ document.onclick = (e) => {
       syncSelection()
       break
     case 'bulk':
-      if (checked.size) options(shown.filter((id) => checked.has(id)))
+      if (checked.size) options(b, shown.filter((id) => checked.has(id)))
       break
     case 'quick':
       play(members(group('albums', v)))
@@ -961,10 +919,10 @@ document.onclick = (e) => {
       } else initialPlay('jump', v)
       break
     case 'edit':
-      edit()
+      edit(b)
       break
     case 'options':
-      options([v], !!b.closest('.queueRows'), true)
+      options(b, [v], !!b.closest('.queueRows'), true)
       break
     case 'remix':
       remix()
@@ -1125,51 +1083,8 @@ new MutationObserver(() => {
   if (stage.hidden && stage.classList.contains('immersed')) focusSong(false)
   send('rotation', { open: !stage.hidden })
 }).observe(stage, { attributes: true, attributeFilter: ['hidden'] })
-function pickLocal(type, id) {
-  const input = document.createElement('input')
-  input.type = 'file'
-  input.accept = 'image/*'
-  input.onchange = async () => {
-    const file = input.files[0]
-    if (!file) return
-    try {
-      const bmp = await createImageBitmap(file)
-      const canvas = document.createElement('canvas'),
-        side = Math.min(bmp.width, bmp.height)
-      canvas.width = canvas.height = Math.min(1200, side)
-      canvas
-        .getContext('2d')
-        .drawImage(
-          bmp,
-          (bmp.width - side) / 2,
-          (bmp.height - side) / 2,
-          side,
-          side,
-          0,
-          0,
-          canvas.width,
-          canvas.height,
-        )
-      bmp.close()
-      send('preset', { type, id, jpeg: canvas.toDataURL('image/jpeg', 0.92).split(',')[1] })
-    } catch {
-      toast('無法開啟圖片')
-    }
-  }
-  input.click()
-}
 function updateNames() {
   send('save', { tracks: db.tracks, albums: db.albums, artistCovers: db.artistCovers })
-}
-function renameSong(id) {
-  const t = tracks.get(id)
-  promptName('歌曲名稱', title(t), (name) =>
-    promptName('藝人', t.artist || '未指定藝人', (artist) => {
-      t.title = name
-      t.artist = artist
-      updateNames()
-    }),
-  )
 }
 function changeArtist(name, next) {
   const key = next || '未指定藝人'
@@ -1180,9 +1095,6 @@ function changeArtist(name, next) {
   if (next) { subject = next; route = 'artist'; main.scrollTop = 0 }
   else go('home')
   updateNames()
-}
-function renameArtist(name) {
-  promptName('藝人名稱', name, (next) => changeArtist(name, next))
 }
 function removeArtist(name) {
   menu('刪除「' + name + '」？', [

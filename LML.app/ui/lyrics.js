@@ -54,6 +54,16 @@ const Lyrics = (() => {
   const id = () => (mobile ? current : current?.file)
   function close() {
     if (mobile && full) send('focus', { on: stage.classList.contains('immersed') })
+    const panel = stage.querySelector('.verses')
+    if (panel && !panel.dataset.leaving) {
+      panel.dataset.leaving = 'true'
+      panel.animate([{transform:'translateY(0)'},{transform:'translateY(100%)'}], slide).onfinish = () => {
+        if (panel.isConnected) finishClose()
+      }
+    } else finishClose()
+  }
+  const slide = { duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 260, easing:'cubic-bezier(.2,.75,.3,1)' }
+  function finishClose() {
     active = full = false
     stage.classList.remove('sing', 'verseFull')
     stage.querySelector('.verses')?.remove()
@@ -95,7 +105,7 @@ const Lyrics = (() => {
       '<nav>' +
       button('expand', '全螢幕歌詞') +
       button('pencil', '編輯歌詞') +
-      button('x', '關閉歌詞') +
+      button('collapse', '收起歌詞') +
       '</nav><article>' +
       (lines.map((l) => '<p>' + esc(l.text) + '</p>').join('') || '<p>尚無歌詞</p>') +
       '</article>'
@@ -123,6 +133,7 @@ const Lyrics = (() => {
       tick()
     }
     stage.append(panel)
+    panel.animate([{transform:'translateY(100%)'},{transform:'translateY(0)'}], slide)
     if (mobile) {
       const sizeLyrics = () =>
         stage.style.setProperty(
@@ -179,8 +190,8 @@ const Lyrics = (() => {
     const root = document.createElement('section')
     root.className = 'lineEditor'
     root.innerHTML =
-      '<nav><b>編輯歌詞</b><input hidden type="file" accept=".txt,.lrc,text/plain"><button>-.25</button><button>清除時間</button>' +
-      button('download', '匯入 TXT / LRC') + '<button>匯出 LRC</button><button>教學</button>' +
+      '<nav><b>編輯歌詞</b><input hidden type="file" accept=".txt,.lrc,text/plain"><span class="lyricTools"><button>-0.25s</button><button>清除時間</button>' +
+      button('download', '匯入 TXT / LRC') + button('upload', '匯出 LRC') + '</span><button>教學</button>' +
       '<button class="pill">儲存</button>' +
       button('x', '取消') +
       '</nav><article></article><aside>' +
@@ -316,7 +327,12 @@ const Lyrics = (() => {
     }
     help.onclick=()=>{
       const panel=document.createElement('dialog')
-      panel.innerHTML='<h2>歌詞編輯教學</h2><p>貼上多行文字或匯入 TXT / LRC。點碼表或時間欄記錄播放時間，文字欄只編輯文字。拖曳進度條可定位。-.25 讓所有已設定時間提前 0.25 秒（最低為 0）。Ctrl+Z 復原。儲存前需確認時間依序增加，或全部留空。</p><button class="pill">關閉</button>'
+      panel.className = 'lyricHelp'
+      panel.innerHTML = '<div class="heading"><h2>歌詞編輯教學</h2>' + button('x','關閉') + '</div>' +
+        '<p>貼上多行文字，或匯入 TXT／LRC。每行會成為一句歌詞。</p>' +
+        '<p>拖曳進度條定位，點碼表或時間欄記錄當前時間。點文字欄只會編輯文字。</p>' +
+        '<p>按 -0.25s 將已設定的時間全部提前 0.25 秒，最早為 0 秒。按 Ctrl+Z 復原。</p>' +
+        '<p>儲存前請依序設定每句的時間，或全部清除。可用匯出按鈕另存 LRC。</p>'
       panel.oncancel=e=>e.preventDefault();root.append(panel);panel.querySelector('button').onclick=()=>{panel.close();panel.remove()};panel.showModal()
     }
     offset.onclick=()=>{ remember();for(const row of box.children){const at=row.children[1],v=parseTime(at.value);if(v!=null)at.value=stamp(Math.max(0,v-250))} }

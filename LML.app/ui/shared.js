@@ -18,6 +18,8 @@ const paths = {
   max: 'M5 5h14v14H5z',
   x: 'M5 5l14 14M5 19L19 5',
   plus: 'M12 4v16M4 12h16',
+  upload: 'M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5',
+  collapse: 'M5 9l7 7 7-7',
   download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
   queue: 'M3 5h18M3 12h10M3 19h10M17 11l5 4-5 4z',
   expand: 'M4 9V4h5M15 4h5v5m0 6v5h-5M4 15v5h5',
@@ -432,4 +434,194 @@ function orderedCards(d, records, kind, resolve){
   if(ordered.length!==records.length || new Set(ordered).size!==records.length || ordered.some(x=>!x))return records
   if(d.parent.closest('.catalog,.sortLists'))return ordered
   return homePins.reorder(kind,ordered)
+}
+
+let searchCategory = 'songs'
+function searchResults(groups) {
+  const visible = groups.filter(([, , records]) => records.length)
+  if (!visible.some(([id]) => id === searchCategory)) searchCategory = visible[0]?.[0] || 'songs'
+  const tabs = visible.map(([id, label]) =>
+    '<button data-a="searchTab" data-v="' + id + '" aria-pressed="' +
+    (id === searchCategory) + '">' + label + '</button>').join('')
+  return {
+    tabs: '<div class="searchTabs">' + tabs + '</div>',
+    body: visible.find(([id]) => id === searchCategory)?.[3]() || '<p class="empty">沒有符合的項目</p>',
+  }
+}
+
+function chooseCover(done) {
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = 'image/*'
+  input.onchange = async () => {
+    const file = input.files[0]
+    if (!file) return
+    try {
+      const bmp = await createImageBitmap(file)
+      const canvas = document.createElement('canvas'),
+        side = Math.min(bmp.width, bmp.height)
+      canvas.width = canvas.height = Math.min(1200, side)
+      canvas
+        .getContext('2d')
+        .drawImage(
+          bmp,
+          (bmp.width - side) / 2,
+          (bmp.height - side) / 2,
+          side,
+          side,
+          0,
+          0,
+          canvas.width,
+          canvas.height,
+        )
+      bmp.close()
+      done(canvas.toDataURL('image/jpeg', 0.92))
+    } catch {
+      toast('無法開啟圖片')
+    }
+  }
+  input.click()
+}
+
+function actionPopup(anchor, items) {
+  document.querySelector('.actionPopup')?.remove()
+  const pop = document.createElement('section')
+  pop.className = 'actionPopup'
+  pop.innerHTML = actionMenu(items.map(([name,run,danger],i)=>({name,run,danger,i})),
+    ({name,i},style)=>'<button class="'+style+'" data-index="'+i+'">'+esc(name)+'</button>')
+  const host = anchor.closest('dialog') || document.body
+  host.append(pop)
+  const rect = anchor.getBoundingClientRect()
+  const left = Math.max(8,Math.min(innerWidth-pop.offsetWidth-8,rect.right-pop.offsetWidth))
+  const top = rect.bottom+6+pop.offsetHeight < innerHeight ? rect.bottom+6 : rect.top-6-pop.offsetHeight
+  pop.style.left = left+'px'
+  pop.style.top = Math.max(8,top)+'px'
+  const controller = new AbortController()
+  function dismiss() { controller.abort(); pop.remove() }
+  const opt = {capture:true,signal:controller.signal}
+  document.addEventListener('pointerdown', e=>{if(!pop.contains(e.target))dismiss()}, opt)
+  document.addEventListener('scroll', e=>{if(!pop.contains(e.target))dismiss()}, opt)
+  window.addEventListener('resize',dismiss,opt)
+  pop.onclick = e=>{
+    e.stopPropagation()
+    const item = e.target.closest('button')
+    if(!item)return
+    dismiss()
+    items[item.dataset.index][1]()
+  }
+}
+
+function moveCredits(data, rows, artist, album) {
+  const ids = new Set(rows.map(t=>t.id))
+  const previous = new Set(rows.map(t=>t.artist))
+  if (artist) for(const t of rows)t.artist=artist
+  const byId = new Map(data.tracks.map(t=>[t.id,t]))
+  const target = album && data.albums.find(a=>a.title===album)
+  const removed = new Set()
+  for(const a of data.albums){
+    if(!a.entries.some(e=>ids.has(e.trackId))) continue
+    if(album!==undefined && a!==target){
+      a.entries=a.entries.filter(e=>!ids.has(e.trackId))
+      a.entries.forEach((e,i)=>e.number=i+1)
+      if(!a.entries.length)removed.add(a.id)
+    }
+    const credits=a.entries.map(e=>byId.get(e.trackId)?.artist)
+    if(previous.has(a.artist) && !credits.includes(a.artist)) a.artist=credits.find(Boolean)||''
+  }
+  if(album!==undefined){
+    data.albums=data.albums.filter(a=>!removed.has(a.id))
+    for(const p of data.playlists)if(removed.has(p.coverAlbum))p.coverAlbum=null
+    data.singles=data.singles.filter(id=>!ids.has(id))
+    if(album){
+      const dest=target || {id:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join(''),title:album,artist:rows[0].artist,year:0,entries:[]}
+      if(!target)data.albums.push(dest)
+      const existing=new Set(dest.entries.map(e=>e.trackId))
+      for(const id of ids)if(!existing.has(id))dest.entries.push({trackId:id,number:dest.entries.length+1})
+    }else data.singles.push(...ids)
+  }
+  for(const name of previous){
+    if(data.tracks.some(t=>t.artist===name)) continue
+    for(const a of data.albums)if(a.artist===name)a.artist=byId.get(a.entries[0]?.trackId)?.artist||''
+    delete data.artistCovers[name]
+  }
+}
+
+function editMetadata(type, ids, preview) {
+  const mobile = typeof LML !== 'undefined'
+  const source = mobile ? db : catalogData
+  const id = ids[0], song = type==='tracks', artist = type==='artist'
+  const label = song?'歌曲':artist?'藝人':'專輯'
+  const lookup=new Map(source.tracks.map(t=>[t.id,t]))
+  const rows = song?ids.map(k=>lookup.get(k)):[artist?{title:id}:source.albums.find(a=>a.id===id)]
+  const single=rows.length===1
+  const common=key=>rows.every(t=>t[key]===rows[0][key])?rows[0][key]:''
+  const albumsForSong=song?source.albums.filter(a=>a.entries.some(e=>e.trackId===id)):[]
+  const album=single && albumsForSong.length===1?albumsForSong[0].title:''
+  const field=(name,key,value,hint='')=>'<label>'+name+'<input class="'+key+'" maxlength="160" value="'+esc(value||'')+'" placeholder="'+esc(hint)+'"></label>'
+  const fields=rows.map(t=>field(label+'名稱','metaTitle',t.title||t.name)).join('')
+  const picks=single?Array.from({length:6},(_,i)=>'<button aria-label="原創封面 '+(i+1)+'"><img src="'+design(i)+'"></button>').join(''):''
+  const body='<section class="coverEditor '+type+'">'+(single?'<img class="coverPreview" src="'+esc(preview)+'">':'')+
+    '<div class="batchFields">'+fields+'</div>'+
+    (song?field('藝人','metaArtist',common('artist'),'留空保留原藝人')+
+    field('專輯','metaAlbum',album,!single||albumsForSong.length>1?'保留原專輯，輸入名稱即可移動':'留空設為單曲'):'')+
+    (single?'<small>原創封面</small><div class="coverGrid">'+picks+'</div><button class="localImage">'+icon('download')+'從本機上傳</button>':'')+
+    '<p role="alert"></p><button class="pill">儲存</button></section>'
+  if(mobile)show('編輯'+label,body)
+  else dialog('編輯'+label,body)
+  const pane=modal.querySelector('.coverEditor')
+  let jpeg=''
+  if(single){
+    const buttons=pane.querySelectorAll('.coverGrid button')
+    function setImage(url,index){
+      pane.querySelector('img').src=url
+      jpeg=url.split(',')[1]
+      buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)))
+    }
+    buttons.forEach((b,i)=>b.onclick=()=>setImage(design(i,true),i))
+    pane.querySelector('.localImage').onclick=()=>chooseCover(setImage)
+  }
+  pane.querySelector('.pill').onclick=()=>{
+    const error=s=>pane.querySelector('[role=alert]').textContent=s
+    const titles=Array.from(pane.querySelectorAll('.metaTitle'),el=>el.value.trim())
+    if(titles.some(t=>!t))return error('請填寫名稱')
+    if(source!==(mobile?db:catalogData))return error('曲庫已變更，請重新開啟編輯')
+    const next=structuredClone(source)
+    const name=titles[0]
+    if(song){
+      const index=new Map(next.tracks.map(t=>[t.id,t]))
+      const tracks=ids.map((k,i)=>{
+        const t=index.get(k)
+        if(titles[i] !== (t.title||t.name))t.name=t.title=titles[i]
+        return t
+      })
+      const dest=pane.querySelector('.metaAlbum').value.trim()
+      const credit=pane.querySelector('.metaArtist').value.trim()
+      if(dest!==album || (credit && credit!==common('artist')))moveCredits(next,tracks,credit,dest===album?undefined:dest)
+    }else if(name!==rows[0].title){
+      const records=[...next.tracks,...next.albums]
+      if(artist?records.some(t=>t.artist===name):next.albums.some(a=>a.title===name))
+        return error('已有同名'+label+'，請編輯歌曲來移動歸屬')
+      if(artist){
+        for(const t of records)if(t.artist===id)t.artist=name
+        if(next.artistCovers[id])next.artistCovers[name]=next.artistCovers[id]
+        delete next.artistCovers[id]
+      }else next.albums.find(a=>a.id===id).title=name
+    }
+    const key=artist?name:id
+    modal.close()
+    if(mobile){
+      if(artist && name!==id){
+        homePins.renameArtist(id,name)
+        if(subject===id)subject=name
+        if(returnArtist===id)returnArtist=name
+      }
+      const {tracks,albums,singles,artistCovers,playlists}=next
+      send('save',{tracks,albums,singles,artistCovers,playlists, ...(jpeg?{preset:{type,id:key,jpeg}}:{})})
+    }else{
+      next.tracks=next.tracks.filter((t,i)=>t.artist!==source.tracks[i].artist||t.title!==source.tracks[i].title)
+        .map(({id,title,artist})=>({id,title,artist}))
+      delete next.playlists
+      send('metadata',{value:JSON.stringify(next),type,id,key,jpeg})
+    }
+  }
 }
