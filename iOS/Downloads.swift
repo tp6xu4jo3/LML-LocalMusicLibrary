@@ -36,7 +36,7 @@ final class Downloads {
                 timer.invalidate()
                 self.busy=false
                 do {
-                    guard status==0 else {throw NSError(domain:"LML",code:1,userInfo:[NSLocalizedDescriptionKey:"Python 啟動失敗"])}
+                    guard status==0 || FileManager.default.fileExists(atPath:job.appendingPathComponent("result.json").path) else {throw NSError(domain:"LML",code:1,userInfo:[NSLocalizedDescriptionKey:"Python 啟動失敗"])}
                     try commit(job)
                     notify("downloadProgress",["下載完成",true,true,100])
                 } catch {notify("downloadProgress",[error.localizedDescription,true,false])}
