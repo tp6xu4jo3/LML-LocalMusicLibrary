@@ -9,6 +9,13 @@ desktop = base.parent / "LML.app/ui"
 mobile = base.parent / "Android/ui"
 for file in ("shared.js", "mark.png", "lyrics.js", "download.js", "style.css"):
     copyfile(desktop / file, web / ("desktop.css" if file == "style.css" else file))
+# The metadata editor uses its record type as a class, so the album editor would take the
+# home page's horizontal .albums row layout; on iOS keep only the artist variant's class.
+shared = web / "shared.js"
+editor = "'<section class=\"coverEditor '+type+'\">'"
+code = shared.read_text(encoding="utf8")
+assert editor in code
+shared.write_text(code.replace(editor, "'<section class=\"coverEditor'+(artist?' artist':'')+'\">'"), encoding="utf8")
 for file in ("mobile.css", "motion.js", "mobile.js"):
     copyfile(mobile / file, web / file)
 copyfile(base / "bridge.js", web / "bridge.js")
