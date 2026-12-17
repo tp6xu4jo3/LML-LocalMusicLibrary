@@ -473,6 +473,7 @@ partial class Player
         };
         Preflight(d, pc.library, before, outgoing, incoming);
         var written = new List<string>();
+        var pcBefore = Fingerprint(db);
         bool phoneDone = false;
         try
         {
@@ -481,7 +482,8 @@ partial class Player
             if (Fingerprint(before.library) != Fingerprint(mobile.library))
             {
                 mobile.library.modified = Math.Max(NowMs(), before.library.modified + 1);
-                Publish(d, token, mobile, before);
+                // Neither side may have changed while audio was in transit.
+                Publish(d, (v, current) => CheckToken(token, Token(v, ReadDb(), current)), mobile, before);
                 phoneDone = true;
             }
             if (incoming.tracks.Length + incoming.albums.Length + incoming.playlists.Length > 0)
@@ -492,17 +494,32 @@ partial class Player
         }
         catch (Exception e)
         {
-            // Leave both sides as they were: audio received this time is not in the PC catalog,
-            // and a phone index already written is replaced by the previous one.
-            foreach (var path in written)
-                try { File.Delete(path); } catch (IOException) {} catch (UnauthorizedAccessException) {}
+            // Read what the PC catalog really holds: it may have committed even though a later
+            // check failed. Only audio it does not reference is removed, and the phone index is
+            // put back only while the PC side is unchanged.
+            Library saved = null;
+            try { saved = ReadDb(); } catch (Exception) {}
+            bool pcChanged = saved == null || Fingerprint(saved) != pcBefore;
+            if (saved != null)
+            {
+                var used = new HashSet<string>(saved.tracks.Select(t => Audio(t.file)), StringComparer.OrdinalIgnoreCase);
+                foreach (var path in written.Where(x => !used.Contains(x)))
+                    try { File.Delete(path); } catch (IOException) {} catch (UnauthorizedAccessException) {}
+            }
             if (!phoneDone)
                 throw;
+            if (pcChanged)
+                throw new IOException(e.Message + "。電腦曲庫可能已更新，未還原手機索引，請重新比對同步", e);
             try
             {
                 var back = Json.Deserialize<Snapshot>(Json.Serialize(before));
                 back.library.modified = Math.Max(NowMs(), mobile.library.modified + 1);
-                Publish(d, null, back, before);
+                // Restore only if the phone still holds exactly the index this sync wrote.
+                Publish(d, (v, current) =>
+                {
+                    if (Fingerprint(current.library) != Fingerprint(mobile.library))
+                        throw new IOException("手機曲庫已有新變更");
+                }, back, before);
             }
             catch (Exception restore)
             {
@@ -512,15 +529,14 @@ partial class Player
         }
         publish(new {syncEnd=String.Format("已驗證同步。電腦 → 手機 {0} 項，手機 → 電腦 {1} 項。",outgoing.tracks.Length+outgoing.albums.Length+outgoing.playlists.Length,incoming.tracks.Length+incoming.albums.Length+incoming.playlists.Length)});
     }
-    // Writes a new phone index and confirms the phone reads it back. With a token, first make sure
-    // neither side changed while audio was in transit.
-    void Publish(Device d, string token, Snapshot mobile, Snapshot before)
+    // Writes a new phone index and confirms the phone reads it back; check runs first against the
+    // phone as it is now and throws to stop the write.
+    void Publish(Device d, Action<Device, Snapshot> check, Snapshot mobile, Snapshot before)
     {
         using (var verify = d.Reopen())
         {
             var current = Mobile(verify);
-            if (token != null)
-                CheckToken(token, Token(verify, ReadDb(), current));
+            check(verify, current);
             var payload = Encoding.UTF8.GetBytes(Json.Serialize(mobile));
             if (payload.Length > 16000000)
                 throw new IOException("手機索引過大");
