@@ -567,7 +567,7 @@ function editMetadata(type, ids, preview) {
   const field=(name,key,value,hint='')=>'<label>'+name+'<input class="'+key+'" maxlength="160" value="'+esc(value||'')+'" placeholder="'+esc(hint)+'"></label>'
   const fields=rows.map(t=>field(label+'名稱','metaTitle',t.title||t.name)).join('')
   const picks=single?Array.from({length:6},(_,i)=>'<button aria-label="原創封面 '+(i+1)+'"><img src="'+design(i)+'"></button>').join(''):''
-  const body='<section class="coverEditor '+type+'">'+(single?'<img class="coverPreview" src="'+esc(preview)+'">':'')+
+  const body='<section class="coverEditor'+(artist?' artist':'')+'">'+(single?'<img class="coverPreview" src="'+esc(preview)+'">':'')+
     '<div class="batchFields">'+fields+'</div>'+
     (song?field('藝人','metaArtist',common('artist'),'留空保留原藝人')+
     field('專輯','metaAlbum',album,!single||albumsForSong.length>1?'保留原專輯，輸入名稱即可移動':'留空設為單曲'):'')+
