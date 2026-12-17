@@ -2,95 +2,118 @@
 
 <h1 align="center">LML · Local Music Library</h1>
 
-<p align="center">把音樂收藏在自己的裝置上。管理歌曲、編排歌單，跟著節奏看光影與歌詞流動。</p>
+<p align="center">音樂放在自己的裝置上，想怎麼整理就怎麼整理。邊聽邊看歌詞，畫面還會跟著節奏一起動。</p>
 
 <p align="center">
-<a href="https://tp6xu4jo3.github.io/LML-LocalMusicLibrary/">線上試聽</a>　·　
-<a href="https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/releases/latest/download/LML-Setup.exe">下載 Windows 版</a>　·　
-<a href="https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/releases/latest/download/LML.apk">下載 Android 版</a>　·　
-<a href="https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/releases/latest/download/LML.ipa">下載 iOS 版</a>
+<a href="https://tp6xu4jo3.github.io/LML-LocalMusicLibrary/">線上試玩</a>　·　
+<a href="https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/releases/latest">下載與安裝說明</a>
 </p>
 
-## 關於 LML
+## LML 是什麼？
 
-本專案以**學術研究**為目的，探索本機音樂管理、跨裝置同步與聲音視覺化。可免費下載，限個人非商業使用與學術研究。
+LML 是一個本機音樂庫，有 Windows、Android、iPhone 三個版本。歌曲存在你自己的裝置上，不用登入、不用訂閱，沒有網路也能聽。
 
-## 快速開始
+這是一個**學術研究**專案，主要在玩三件事：本機音樂管理、跨裝置同步，還有聲音視覺化。可以免費下載，但只限個人非商業使用和學術研究。
 
-| 平台 | 第一次使用 |
-| --- | --- |
-| Windows | 執行 `LML-Setup.exe` 安裝，從桌面開啟 LML。安裝包內含示範專輯。 |
-| Android | 安裝 `LML.apk`，開啟後授權內部儲存空間的 **Music**。LML 會沿用或建立 `Music/LML`，也可直接選取既有 LML 資料夾。空白曲庫首次啟動會下載約 31 MB 的示範專輯。 |
-| 網頁預覽 | 點選上方「線上試聽」體驗桌面操作。使用示範曲庫，操作不會寫入本機。 |
+> 想先看看長什麼樣子？點上面的「線上試玩」，用瀏覽器就能玩桌面版。裡面放的是示範曲庫，怎麼按都不會改到你電腦裡的東西。
+>
+> 下載和安裝方法都寫在 [Releases](https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/releases/latest) 裡。
 
-## iPhone 安裝（Windows）
+## 下載音樂
 
-[下載 LML.ipa](https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/releases/latest/download/LML.ipa) · [查看建置結果](https://github.com/tp6xu4jo3/LML-LocalMusicLibrary/actions/workflows/ios.yml)
+- 在首頁按「下載」，貼上 YouTube Music 或 YouTube 的連結就可以了。單曲、整張專輯、整份播放清單都能抓。
+- 可以選音訊格式，也可以指定要存成專輯、播放清單還是單曲，名稱留空就沿用來源的名字。
+- 下載單曲時可以順便填藝人。下載完會自動跳到「全部歌曲」，幫你找到剛下載的那首。
+- 第一次下載需要連網準備元件，照著畫面提示走就好。
 
-使用免費 Apple 帳號即可安裝。首次設定需要 Windows 電腦和 USB 線，之後可直接在 iPhone 上續簽。
+## 整理曲庫
 
-### 安裝 SideStore 與 LML
+- **全部**：從「全部」可以看所有專輯、藝人和播放清單。專輯是新加入的排前面，藝人則按歌曲數量排。
+- **釘選**：首頁每一類都能釘選最多三項。點卡片上的圖釘來選，再按勾確認。
+- **排序**：長按卡片或清單裡的歌曲，就能拖曳換位置。
+- **播放清單**：
+  - 用勾選按鈕一次選好幾首，再加進清單；或是在清單裡按「＋」挑歌。
+  - 從「⋯」→「編輯」可以改名字和換封面。
+- **改歌曲資料**：一首或好幾首一起改都可以，藝人和專輯也能直接換。
+  - 輸入已經存在的名稱，就會移到那個分類；輸入新名稱，就幫你建一個新的。
+  - 分類裡的歌被移光了，那個分類會自動消失。
+- **藝人頁**：
+  - 可以看這位藝人的專輯和歌曲，也可以切成「只顯示單曲」。
+  - 在這裡改藝人名字，歌曲、專輯和藝人封面都會一起更新。
+- **封面**：藝人、專輯、歌曲都可以從六款原創封面裡挑，也可以上傳自己的圖片，先預覽滿意了再存。
+- **搜尋**：電腦按 `Ctrl + K` 就能直接搜尋。結果會依歌曲、藝人、專輯、播放清單分開列，只會顯示有找到東西的分類。
+- **重新整理**：首頁「隨機播放」旁邊的重新整理按鈕，會重新讀一次曲庫。
 
-1. **準備裝置**　在 Windows 安裝 [iTunes](https://apps.microsoft.com/detail/9pb2mz1zmb1s) 和 [iloader](https://github.com/nab138/iloader/releases/latest)（選 Windows MSI）。在 iPhone 連上 Wi-Fi，從 App Store 安裝 **LocalDevVPN**。
-2. **接線安裝**　用 USB 連接 iPhone，解鎖並點「信任」。開啟 iloader，登入 Apple 帳號，選取你的 iPhone，按 **Install SideStore (Stable)**。
-3. **信任開發者**　在 iPhone 前往「設定 → 一般 → VPN 與裝置管理」，選擇自己的 Apple 帳號並信任。再到「設定 → 隱私權與安全性 → 開發者模式」開啟，依提示重新啟動並確認。
-4. **首次續簽**　打開 LocalDevVPN，按 **Connect** 並允許加入 VPN 設定。開啟 SideStore，登入與 iloader 相同的帳號，在 **My Apps** 點 SideStore 旁的 **7 DAYS**。成功後即可拔線。
-5. **安裝 LML**　保持 Wi-Fi 和 LocalDevVPN 連線，用 Safari 將上方的 `LML.ipa` 下載到「檔案」。在 SideStore 的 **My Apps → ＋** 選取該檔案。日後更新時，使用相同帳號覆蓋安裝即可。
+## 刪除不怕刪錯
 
-[SideStore 安裝前準備](https://docs.sidestore.io/docs/installation/prerequisites) · [官方安裝教學](https://docs.sidestore.io/docs/installation/install)
+- 同一首歌可以同時出現在專輯和好幾份播放清單裡，但音檔只會存一份，不會重複佔空間。
+- 刪除專輯或藝人時，可以選「只刪分類、保留音檔」，或是「連音檔一起刪」。按下確認前，會先列出哪些歌會受影響。
+- 有些音檔被其他專輯或清單共用，刪之前會特別提醒你。
+- 從播放清單移出歌曲，只會把歌拿出清單，音檔和其他清單都不會動。
+- Windows 上刪掉的音檔會丟進資源回收筒，後悔了還能救回來。
 
-### 設定自動續簽
+## 播放
 
-免費簽署有效期為 **7 天**。建議設定每天自動執行一次，選擇手機通常會連上 Wi-Fi 的時段，電腦可以關機。
+- **播放模式**：可以隨機、依序、清單循環或單曲循環。先切好模式，再按播放開始。播放佇列裡能看到接下來要播哪幾首。
+- **歌曲模式**：點下方播放列就會展開，點藝人或專輯名稱可以直接跳過去。
+  - 電腦：點畫面空白處，可以把封面藏起來或叫回來。
+  - 手機：輕點空白處會進入沉浸模式，再點一次就回來。也可以橫著放。
+- **沉浸小窗（Windows）**：把播放縮成一個置頂的小視窗，邊做事邊聽。
+  - 滑鼠移進去才會出現控制列，可以切歌、調音量、拖曳進度條。
+  - 小窗會記住上次的位置，想回主畫面就按右上角的斜箭頭。
+- **音樂視覺效果**：首頁的彩色波浪和沉浸模式的光環，都會跟著音樂動。
+  - 12 個頻段各自帶動線條，大鼓的重音會讓整個畫面跟著一縮一放。
+  - 手機切到背景或鎖定畫面時，會自動停止分析音訊，比較省電。
+- **背景播放**：Android 和 iPhone 鎖定畫面後也能繼續聽，可以用鎖定畫面或耳機控制。
+- **快捷鍵（電腦）**：`空白鍵` 播放或暫停，`Ctrl + K` 搜尋。
 
-1. 在 iPhone 開啟「捷徑 → 自動化 → ＋ → 特定時間」，選擇「每天」和「立即執行」，再新增空白自動化操作。
-2. 依序加入下列動作。等待時間可依網路速度調整。
+## 歌詞
 
-   | 順序 | 捷徑動作 |
-   | --- | --- |
-   | 1 | 設定 VPN → 連接 LocalDevVPN |
-   | 2 | 等待 5 秒 |
-   | 3 | 搜尋 SideStore → **Refresh All Apps** |
-   | 4 | 等待 30 秒 |
-   | 5 | 設定 VPN → 中斷 LocalDevVPN |
+- **逐句打點**：
+  1. 點歌詞圖示，再點鉛筆進入編輯。
+  2. 一行一句打進去，也可以貼上多行文字，或匯入 TXT、LRC 檔。
+  3. 按播放，聽到每句開頭時，點那一行的碼表或時間欄，就會記下時間。點文字可以修改內容。
+- **校對**：
+  - 選一行後拖進度條微調，或直接改左邊的分秒。
+  - 整體慢半拍的話，按「-0.25s」把全部時間往前移四分之一秒。
+  - 按錯了就按 `Ctrl + Z` 復原。
+- **儲存和匯出**：每一句都設好時間（或全部留空）就能儲存，也可以匯出成 LRC 檔。
+- **看歌詞**：播放時會高亮目前唱到的那句，太長的句子會自動換行，也可以切成全螢幕。手動捲動時會暫停跟隨，按「回到時間」就會跳回目前的位置。
 
-3. 儲存後手動執行一次，允許必要權限，再到 **My Apps** 確認 SideStore 和 LML 的剩餘天數。
+## 電腦和手機互傳（USB 雙向同步）
 
-**若自動續簽失敗**，請在到期前連上 Wi-Fi、開啟 LocalDevVPN，再到 SideStore 的 **My Apps → Refresh All** 手動續簽。若 SideStore 已過期無法開啟，請重新接線用 iloader 安裝 SideStore。
+Windows 和 Android 可以用 USB 線互傳音樂，不用經過雲端。
 
-### iPhone 音樂下載
+1. 手機解鎖後接上電腦，USB 模式選「傳輸檔案」，然後在電腦首頁按「同步」。
+2. 左邊是電腦、右邊是手機。可以跨分類挑選要傳的東西，或直接按「選取所有新增」。專輯或清單裡已經包含的歌，會自動幫你標出來。
+3. 展開差異看看兩邊哪裡不一樣，確認下方的新增音源數量，再按「同步」。同一個項目兩邊內容不同時，選要以哪一邊為準就好。
+4. 傳完回到手機 App，畫面會自動更新。
 
-iPhone 的「下載」可選擇從「檔案」匯入，或用內建 yt-dlp 處理公開的 YouTube Music 單曲、專輯、播放清單。下載時請保持 App 開啟。iOS 使用 M4A，尚未支援 Android 的 USB 傳輸與全格式轉檔。部分連結可能受平台限制。
+另外有幾點要注意：
+- 已經有的音檔不會重複傳，歌詞和播放清單的順序也會一起同步。
+- 傳輸中不要拔線，也不要編輯曲庫。
+- 要更新手機 App 也可以走這條線：按「同步」後選「更新手機 App」，再到手機的 `Music/LML/Updates` 打開 APK 安裝。
 
-## 下載與整理
+## 各平台的差別
 
-1. 在首頁按「下載」，貼上 YouTube Music 或 YouTube 連結。各平台使用 [yt-dlp](https://github.com/yt-dlp/yt-dlp)。
-2. 選擇單曲、專輯或播放清單，指定格式與儲存位置。首次下載請保持連線並依畫面提示準備元件。Android 自動最佳約需 62 MB，轉檔時另需約 139 MB。
-3. 從「全部」瀏覽專輯、藝人或播放清單。點各列圖釘選最多三項，按勾確認。長按卡片或清單內歌曲可排序。首頁隨機播放旁的重新整理按鈕可重新讀取曲庫。
-4. 用勾選按鈕批次加入歌單，或在歌單內按「＋」挑歌。拖曳調整順序，從「⋯」→「編輯」修改名稱與封面。
-5. 搜尋結果只顯示有符合項目的分類。編輯單首或多首歌曲的藝人與專輯，可移入同名分類或建立新分類，移空的分類會自動移除。
+| 功能 | Windows | Android | iPhone |
+| --- | :---: | :---: | :---: |
+| 下載 YouTube Music | ✓ | ✓ | ✓（存成 M4A） |
+| 從檔案匯入 | 掃描 Music 資料夾 | 掃描 Music/LML | 從「檔案」App 匯入 |
+| USB 雙向同步 | ✓ | ✓ | 尚未支援 |
+| 沉浸小窗 | ✓ | — | — |
+| 鎖定畫面、耳機控制 | — | ✓ | ✓ |
+| 歌詞逐句打點 | ✓ | ✓ | ✓ |
 
-## 播放與歌詞
+## 使用範圍與致謝
 
-- **歌曲模式**　點播放列展開，點藝人或專輯名稱跳轉。手機輕點空白處進入沉浸模式，再點一次返回。電腦點空白處可隱藏或顯示封面，也可切換小窗，按右上角斜箭頭還原。
-- **逐句計時**　點歌詞圖示，再點鉛筆。逐行輸入或匯入 TXT、LRC，每行一句。按播放，聽到每句開頭時點該行碼表或時間欄即可記錄時間，點文字可編輯。
-- **校對**　選取一行後拖動進度條微調，或直接修改左側分秒。全部計時或全部留空後按「儲存」。用「-0.25s」將全部時間提前四分之一秒，Ctrl+Z 復原，可匯出 LRC。手動捲動會暫停跟隨，點「回到時間」恢復。
+LML 免費給個人非商業使用和學術研究，不能拿來做商業用途。請只下載和使用你有權使用的內容。
 
-## USB 雙向同步
+示範專輯 **LML Preview** 收錄 Kevin MacLeod 的 11 首作品，原作者在每首歌的說明裡都標示為公有領域。想看曲目和原始來源，請看 [album.json](docs/sample/album.json)。第三方音樂和元件，依照它們各自的條款使用。
 
-1. 連接一台已解鎖的 Android 手機，USB 模式選「傳輸檔案」。在電腦首頁按「同步」。
-2. 左側為電腦、右側為手機。跨分類挑選，或按「選取所有新增」。專輯和歌單已包含的歌曲會自動標示。
-3. 展開差異檢查兩側項目，確認下方新增音源數，再按「同步」。同一項目內容不同時，只選要送出的那一側並確認更新。傳輸中請勿拔線或編輯曲庫。
-4. 完成後回到手機 App，前景會自動刷新。若提示曲庫已變更，等下載或編輯結束後再重新比對。
+LML 用到了這些開源專案：
+- 各平台：[yt-dlp](https://github.com/yt-dlp/yt-dlp)
+- Android：[youtubedl-android 的原生元件](https://github.com/yausername/youtubedl-android)、[Python](https://www.python.org/)、[QuickJS](https://bellard.org/quickjs/)、[FFmpeg](https://ffmpeg.org/)
+- iPhone：[Python Apple Support](https://github.com/beeware/Python-Apple-support)、[certifi](https://github.com/certifi/python-certifi)
 
-**更新手機**　在電腦首頁按「同步」後選「更新手機 App」，再到手機的 `Music/LML/Updates` 開啟 APK 完成安裝。
-
-## 使用範圍
-
-LML 免費提供個人非商業使用與學術研究，禁止商業使用。請只下載與使用取得授權的內容。
-
-示範專輯 **LML Preview** 收錄 Kevin MacLeod 的 11 首作品，原作者在各曲說明中標示為公有領域。[查看曲目與原始來源](docs/sample/album.json)。第三方音樂與元件依其各自條款使用。
-
-iOS 內含 [Python Apple Support](https://github.com/beeware/Python-Apple-support)、[certifi](https://github.com/certifi/python-certifi) 和 [yt-dlp](https://github.com/yt-dlp/yt-dlp)。
-
-Android 下載功能採用 [yt-dlp](https://github.com/yt-dlp/yt-dlp)、[youtubedl-android 的原生元件](https://github.com/yausername/youtubedl-android)、[Python](https://www.python.org/)、[QuickJS](https://bellard.org/quickjs/) 與 [FFmpeg](https://ffmpeg.org/)。LML 的非商業限制僅適用於 LML 自有部分。
+LML 的非商業限制只適用於 LML 自己寫的部分。
