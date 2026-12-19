@@ -3,6 +3,7 @@ import AVFoundation
 import WebKit
 import UniformTypeIdentifiers
 import MediaPlayer
+import CryptoKit
 
 @main
 final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, UIDocumentPickerDelegate, AVAudioPlayerDelegate {
@@ -101,6 +102,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         ready = false
         webView.reload()
     }
+    private let appVersion = "v" + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
     func call(_ function: String, _ args: [Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: args) else { return }
         view.evaluateJavaScript(function + "(..." + String(decoding:data,as:UTF8.self) + ")")
@@ -122,7 +124,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
                 try installDemo()
             }
             ready = true
-            call("LML.update",[db])
+            call("LML.update",[db,appVersion])
         } catch { call("toast",["無法讀取曲庫"]) }
     }
     private func installDemo() throws {
@@ -163,7 +165,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         let stamped = try Catalog.checked(next, repair: false)
         try catalog.save(stamped)
         db = stamped
-        call("LML.update",[db])
+        call("LML.update",[db,appVersion])
     }
     private func status() {
         guard let p = player, ready, UIApplication.shared.applicationState == .active else { return }
@@ -206,22 +208,105 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     }
     func audioPlayerDidFinishPlaying(_ player:AVAudioPlayer, successfully flag:Bool) {
         if loop==2 {start(current)}
-        else if loop==1 || current != order.last {step(1)}
+        else if loop==1 || current != order.last || extend() {step(1)}
         else {wanted=false;nowPlaying()}
     }
+    // With repeat off a finished queue keeps going: ten random songs, as on the home page.
+    private func extend() -> Bool {
+        let pick=tracks.compactMap{$0["id"] as? String}.shuffled().prefix(10)
+        var more=pick.filter{!order.contains($0)}
+        if more.isEmpty {more=pick.filter{$0 != current}}
+        order+=more
+        original+=more
+        return !more.isEmpty
+    }
+    // Play id right after the current song; a copy already waiting moves there.
+    private func playNext(_ id:String) {
+        guard id != current, tracks.contains(where:{$0["id"] as? String == id}), let i=order.firstIndex(of:current) else {return}
+        var rest=order
+        rest.remove(at:i)
+        rest.removeAll{$0==id}
+        let at=min(i,rest.count)
+        rest.insert(current,at:at)
+        rest.insert(id,at:at+1)
+        order=rest
+        original.removeAll{$0==id}
+        original.insert(id,at:(original.firstIndex(of:current) ?? -1)+1)
+    }
     func documentPicker(_ controller:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]) {
+        Task {await importFiles(urls)}
+    }
+    // Embedded tags name the song when they exist; the same file picked twice is added once.
+    private func importFiles(_ urls:[URL]) async {
+        var added=0, skipped=0, failed=[String]()
         for file in urls {
             let id=UUID().uuidString, output=root.appendingPathComponent(id)
             do {
                 let audio=try AVAudioPlayer(contentsOf:file)
+                let hash=try Player.sha256(file)
+                if tracks.contains(where:{$0["sourceHash"] as? String == hash}) {skipped+=1;continue}
+                let tags=await Player.tags(file)
                 try FileManager.default.copyItem(at:file,to:output)
+                let title=tags.title ?? file.deletingPathExtension().lastPathComponent
+                let artist=tags.artist ?? "本機音樂"
                 var next=db
-                let item:Record=["id":id,"title":file.deletingPathExtension().lastPathComponent,"artist":"本機音樂","seconds":audio.duration]
+                let item:Record=["id":id,"title":title,"artist":artist,"seconds":audio.duration,"sourceHash":hash]
                 next["tracks"]=tracks+[item]
-                next["singles"]=(db["singles"] as? [String] ?? [])+[id]
+                if let album=tags.album {
+                    var albums=db["albums"] as? [Record] ?? []
+                    let i=albums.firstIndex{$0["title"] as? String == album && $0["artist"] as? String == artist} ?? albums.count
+                    if i==albums.count {albums.append(["id":UUID().uuidString,"title":album,"artist":artist,"year":0,"entries":[Record]()])}
+                    var entries=albums[i]["entries"] as? [Record] ?? []
+                    entries.append(["trackId":id,"number":entries.count+1])
+                    albums[i]["entries"]=entries
+                    next["albums"]=albums
+                } else {
+                    next["singles"]=(db["singles"] as? [String] ?? [])+[id]
+                }
                 try save(next)
-            } catch {try? FileManager.default.removeItem(at:output);call("toast",["音檔匯入失敗"])}
+                added+=1
+            } catch {
+                try? FileManager.default.removeItem(at:output)
+                failed.append(file.lastPathComponent)
+            }
         }
+        var note="已匯入 \(added) 首"
+        if skipped>0 {note+="，\(skipped) 首已在音樂庫"}
+        if !failed.isEmpty {note+="，\(failed.count) 個檔案無法匯入："+failed.prefix(3).joined(separator:"、")+(failed.count>3 ? "…" : "")}
+        call("toast",[note])
+    }
+    // LRCLIB lookups for the page: only its get and search endpoints, answered to
+    // lrclibDone(request, status, body), the same way on Android.
+    private func lrclib(_ m:Record) {
+        let request=m["request"] as? String ?? ""
+        guard let path=m["path"] as? String, ["get","search"].contains(path),
+              var parts=URLComponents(string:"https://lrclib.net/api/"+path) else {call("lrclibDone",[request,0,""]);return}
+        parts.queryItems=(m["params"] as? [String:Any] ?? [:]).map{URLQueryItem(name:$0.key,value:"\($0.value)")}
+        guard let url=parts.url else {call("lrclibDone",[request,0,""]);return}
+        var ask=URLRequest(url:url,timeoutInterval:20)
+        ask.setValue("LML Local Music Library",forHTTPHeaderField:"User-Agent")
+        URLSession.shared.dataTask(with:ask) { [weak self] data,response,_ in
+            let status=(response as? HTTPURLResponse)?.statusCode ?? 0
+            let body=status==200 && (data?.count ?? 0)<4_000_000 ? String(decoding:data ?? Data(),as:UTF8.self) : ""
+            DispatchQueue.main.async {self?.call("lrclibDone",[request,status,body])}
+        }.resume()
+    }
+    private static func sha256(_ url:URL) throws -> String {
+        let handle=try FileHandle(forReadingFrom:url)
+        defer {try? handle.close()}
+        var hasher=SHA256()
+        while let chunk=try handle.read(upToCount:1<<20), !chunk.isEmpty {hasher.update(data:chunk)}
+        return hasher.finalize().map{String(format:"%02x",$0)}.joined()
+    }
+    private static func tags(_ url:URL) async -> (title:String?,artist:String?,album:String?) {
+        guard let items=try? await AVURLAsset(url:url).load(.commonMetadata) else {return (nil,nil,nil)}
+        func text(_ key:AVMetadataKey) async -> String? {
+            guard let item=AVMetadataItem.metadataItems(from:items,withKey:key,keySpace:.common).first,
+                  let value=try? await item.load(.stringValue) else {return nil}
+            let trimmed=value.trimmingCharacters(in:.whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        return (await text(.commonKeyTitle),await text(.commonKeyArtist),await text(.commonKeyAlbumName))
     }
     func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage) {
         guard ready, message.frameInfo.isMainFrame, message.frameInfo.request.url?.isFileURL == true,
@@ -258,6 +343,11 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
                 analyze()
             case "queue":call("showQueue",[order.isEmpty ? NSNull() as Any : order as Any])
             case "jump":start(id)
+            case "playNext":playNext(id)
+            case "lrclib":lrclib(m)
+            case "reorder":
+                // Accept the page's dragged order only when it holds the same songs.
+                if let ids=m["ids"] as? [String], ids.sorted()==order.sorted() {order=ids}
             case "next":step(1)
             case "prev":step(-1)
             case "toggle":setPlaying(player?.isPlaying != true)
@@ -301,7 +391,11 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
                     covers[id]=cover
                     next["artistCovers"]=covers
                 } else if var records=db[type] as? [Record],let i=records.firstIndex(where:{$0["id"] as? String == id}) {
-                    if action=="lyrics" {records[i]["lyrics"]=m["value"]} else {records[i]["cover"]=cover}
+                    if action=="lyrics" {
+                        // Lyrics found automatically never replace lyrics the song already has.
+                        if m["onlyEmpty"] as? Bool == true, let old=records[i]["lyrics"] as? String, !old.isEmpty {return}
+                        records[i]["lyrics"]=m["value"]
+                    } else {records[i]["cover"]=cover}
                     next[type]=records
                 }
                 try save(next)
@@ -311,6 +405,6 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
                 window?.rootViewController?.present(UIDocumentPickerViewController(forExporting:[url]),animated:true)
             default:break
             }
-        } catch {call("toast",["操作未完成，請檢查儲存空間"]);call("LML.update",[db])}
+        } catch {call("toast",["操作未完成，請檢查儲存空間"]);call("LML.update",[db,appVersion])}
     }
 }

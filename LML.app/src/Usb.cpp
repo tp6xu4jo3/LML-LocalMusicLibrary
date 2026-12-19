@@ -47,6 +47,11 @@ void check(HRESULT hr)
     if (FAILED(hr))
         throw hr;
 }
+// Reasons the PC shows distinct messages for; anything else is reported with its HRESULT.
+const HRESULT NO_DEVICE = MAKE_HRESULT(SEVERITY_ERROR, FACILITY_ITF, 0x201);
+const HRESULT MANY_DEVICES = MAKE_HRESULT(SEVERITY_ERROR, FACILITY_ITF, 0x202);
+const HRESULT UNCLEAR_STORAGE = MAKE_HRESULT(SEVERITY_ERROR, FACILITY_ITF, 0x203);
+const HRESULT FOLDER_CONFLICT = MAKE_HRESULT(SEVERITY_ERROR, FACILITY_ITF, 0x204);
 using Values = CComPtr<IPortableDeviceValues>;
 Values values()
 {
@@ -94,7 +99,9 @@ struct Session
             f(wstring(id.m_pData), name, v);
         }
     }
-    wstring folder(wstring parent, wstring name)
+    // The child folder called name, or empty when there is none. A file of that name or two
+    // such folders would make the target ambiguous.
+    wstring find(wstring parent, wstring name)
     {
         wstring result;
         each(parent, [&](wstring id, wstring label, Values v) {
@@ -103,10 +110,20 @@ struct Session
                 GUID type;
                 check(v->GetGuidValue(WPD_OBJECT_CONTENT_TYPE, &type));
                 if (type != WPD_CONTENT_TYPE_FOLDER || !result.empty())
-                    throw E_FAIL;
+                    throw FOLDER_CONFLICT;
                 result = id;
             }
         });
+        return result;
+    }
+    bool holdsLibrary(wstring storage)
+    {
+        auto music = find(storage, L"Music");
+        return !music.empty() && !find(music, L"LML").empty();
+    }
+    wstring folder(wstring parent, wstring name)
+    {
+        auto result = find(parent, name);
         if (!result.empty())
             return result;
         auto v = values();
@@ -127,7 +144,7 @@ struct Session
         DWORD n = 0;
         check(mgr->GetDevices(nullptr, &n));
         if (!n)
-            throw HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+            throw NO_DEVICE;
         vector<LPWSTR> raw(n);
         check(mgr->GetDevices(raw.data(), &n));
         vector<wstring> devices;
@@ -141,8 +158,10 @@ struct Session
                 if (low.find(L"usb#vid_") != wstring::npos)
                     devices.push_back(key);
             }
-        if (devices.size() != 1)
-            throw HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        if (devices.empty())
+            throw NO_DEVICE;
+        if (devices.size() > 1)
+            throw MANY_DEVICES;
         auto id = devices.front().c_str();
         WCHAR label[512] = {};
         DWORD len = 512;
@@ -156,8 +175,12 @@ struct Session
         check(dev->Content(&content));
         check(content->Properties(&props));
         check(content->Transfer(&resources));
-        wstring storage;
-        bool internal = false;
+        struct Storage
+        {
+            wstring id;
+            ULONGLONG free;
+        };
+        vector<Storage> fixed, other;
         each(WPD_DEVICE_OBJECT_ID, [&](wstring obj, wstring, Values p) {
             GUID cat;
             if (SUCCEEDED(p->GetGuidValue(WPD_FUNCTIONAL_OBJECT_CATEGORY, &cat)) &&
@@ -166,18 +189,33 @@ struct Session
                 DWORD type = 0;
                 if (FAILED(p->GetUnsignedIntegerValue(WPD_STORAGE_TYPE, &type)))
                     type = WPD_STORAGE_TYPE_UNDEFINED;
-                bool fixed = type == WPD_STORAGE_TYPE_FIXED_RAM;
-                if (!storage.empty() && internal && !fixed) return;
-                if (!storage.empty() && internal == fixed) throw E_FAIL;
-                internal = fixed;
-                storage = obj;
                 // 0 means the phone did not report free space; the PC then skips that check.
-                if (FAILED(p->GetUnsignedLargeIntegerValue(WPD_STORAGE_FREE_SPACE_IN_BYTES, &space)))
-                    space = 0;
+                ULONGLONG free = 0;
+                if (FAILED(p->GetUnsignedLargeIntegerValue(WPD_STORAGE_FREE_SPACE_IN_BYTES, &free)))
+                    free = 0;
+                (type == WPD_STORAGE_TYPE_FIXED_RAM ? fixed : other).push_back({obj, free});
             }
         });
-        if (storage.empty())
+        // Internal storage wins over cards. Samsung's Dual Messenger and Secure Folder show their
+        // own profile as a second internal storage: use the one that already holds Music/LML,
+        // and on a first sync the main profile, which the phone lists first.
+        auto &pool = fixed.empty() ? other : fixed;
+        if (pool.empty())
             throw E_ACCESSDENIED;
+        const Storage *chosen = &pool.front();
+        if (pool.size() > 1)
+        {
+            vector<const Storage *> used;
+            for (auto &s : pool)
+                if (holdsLibrary(s.id))
+                    used.push_back(&s);
+            if (used.size() > 1)
+                throw UNCLEAR_STORAGE;
+            if (used.size() == 1)
+                chosen = used.front();
+        }
+        wstring storage = chosen->id;
+        space = chosen->free;
         if (probe)
             return;
         auto root = folder(folder(storage, L"Music"), L"LML");
@@ -192,7 +230,7 @@ struct Session
                 check(p->GetUnsignedLargeIntegerValue(WPD_OBJECT_SIZE, &size));
                 auto key = name + L"/" + file;
                 if (ids.count(key))
-                    throw E_FAIL;
+                    throw FOLDER_CONFLICT;
                 ids[key] = obj;
                 sizes[key] = size;
             });

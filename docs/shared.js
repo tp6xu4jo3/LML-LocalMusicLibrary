@@ -1,7 +1,8 @@
 'use strict'
 const paths = {
-  pin: 'M15 3l6 6-4 1-3 5-5-5 5-3zM9 15l-6 6',
+  pin: 'M12 3.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 1 1 0-9M12 12.5V21',
   stopwatch: 'M12 7a7 7 0 1 0 0 14 7 7 0 0 0 0-14M9 3h6M12 3v4M12 10v4l3 2',
+  undo: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
   lyrics: 'M3 5h18M3 12h10M3 19h10M19 18v-7l3 2M19 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   pencil: 'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4',
   phone: 'M3 10a9 9 0 0 1 15-5l3 3m0-6v6h-6M21 14a9 9 0 0 1-15 5l-3-3m0 6v-6h6',
@@ -400,16 +401,57 @@ const homePins = (() => {
     }
   }
 })()
-const matchesQuery = (q, ...fields) => fields.some(v => String(v ?? '').toLocaleLowerCase().includes(q.toLocaleLowerCase()))
+// Text that is written differently but reads the same compares equal: full/half width, case,
+// spaces, hiragana/katakana, and Simplified, Traditional and Japanese forms (variants.js).
+const variantMaps = (() => {
+  let maps
+  const unpack = s => {
+    const chars = Array.from(s || ''), map = new Map()
+    for (let i = 0; i + 1 < chars.length; i += 2) map.set(chars[i], chars[i + 1])
+    return map
+  }
+  return () => maps || (maps = typeof variantPairs === 'undefined' ? { fold: new Map(), traditional: new Map() }
+    : { fold: unpack(variantPairs.fold), traditional: unpack(variantPairs.traditional) })
+})()
+const searchKeys = new Map()
+function searchKey(value) {
+  const text = String(value ?? '')
+  let key = searchKeys.get(text)
+  if (key !== undefined) return key
+  const { fold } = variantMaps()
+  key = Array.from(text.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ''), ch => {
+    const code = ch.codePointAt(0)
+    if (code >= 0x30a1 && code <= 0x30f6) ch = String.fromCodePoint(code - 0x60)
+    return fold.get(ch) || ch
+  }).join('')
+  if (searchKeys.size > 5000) searchKeys.clear()
+  searchKeys.set(text, key)
+  return key
+}
+const matchesQuery = (q, ...fields) => {
+  const wanted = searchKey(q)
+  return fields.some(v => searchKey(v).includes(wanted))
+}
+// Simplified -> Taiwan Traditional, character by character.
+const toTraditional = text => Array.from(text, ch => variantMaps().traditional.get(ch) || ch).join('')
 
 // The hosts supply callbacks; presentation and action order are shared.
 function actionMenu(items, emit) {
   const rank = name => /永久|刪除|確定移除/.test(name) ? 5 :
     /移出|移除/.test(name) ? 4 : /封面|本機選擇/.test(name) ? 3 :
     /更改|命名|編輯/.test(name) ? 2 : /跳轉/.test(name) ? 1 : 0
-  return '<div class="actionMenu">' + items.filter(Boolean)
-    .sort((a,b)=>rank(a.name)-rank(b.name))
-    .map(item=>emit(item,item.danger || rank(item.name)===5 ? 'choice danger':'choice')).join('')+'</div>'
+  const style = item => item.danger || rank(item.name)===5 ? 'choice danger' : /^編輯/.test(item.name) ? 'choice accent' : 'choice'
+  const sorted = items.filter(Boolean).sort((a,b)=>rank(a.name)-rank(b.name))
+  // "Go to artist" and "go to album" share one row: 藝人 ↗ on the left, 專輯 ↗ on the right.
+  const jumps = sorted.filter(item=>/^跳轉到(藝人|專輯)$/.test(item.name))
+  let html = ''
+  for (const item of sorted) {
+    if (jumps.includes(item)) {
+      if (item !== jumps[0]) continue
+      html += '<div class="choicePair">' + jumps.map(j=>emit({...j, name:j.name.slice(3)}, 'choice jumpTo')).join('') + '</div>'
+    } else html += emit(item, style(item))
+  }
+  return '<div class="actionMenu">' + html + '</div>'
 }
 const sortableRows = '.sortTracks>.row,.sortLists>.list,.homeLists>.list,.catalog .albums>.album,.hero + .heading + .albums>.album'
 function moveSortingItem(d, main) {
@@ -436,10 +478,78 @@ function moveSortingItem(d, main) {
     if(row.nextElementSibling!==before)parent.insertBefore(row,before)
   }
 }
+// Long-press a row of a list (the play queue) and drag it to a new place. Before the press
+// selects a row, touches scroll the list as usual. done(from, to) gets the old and new positions.
+function sortableList(list, scroller, done) {
+  let d = null, blockUntil = 0
+  const stop = new AbortController(), opt = { signal: stop.signal }
+  const alive = () => list.isConnected || (stop.abort(), false)
+  function start(row, x, y, pointer) {
+    d = { row, parent: list, x, y, pointer, from: [...list.children].indexOf(row) }
+    const mine = d
+    d.timer = setTimeout(() => {
+      if (d !== mine || !row.isConnected) return
+      const rect = row.getBoundingClientRect()
+      d.left = d.x - rect.left
+      d.offset = d.y - rect.top
+      d.ghost = row.cloneNode(true)
+      d.ghost.classList.add('ghost')
+      Object.assign(d.ghost.style, { left: rect.left + 'px', width: rect.width + 'px', top: rect.top + 'px' })
+      ;(list.closest('dialog') || document.body).append(d.ghost)
+      row.classList.add('grabbing')
+      // Scroll whichever one scrolls: the list itself on phones, the dialog on the desktop.
+      const area = list.scrollHeight > list.clientHeight + 1 ? list : scroller
+      const frame = () => { if (d === mine && d.ghost) { moveSortingItem(d, area); requestAnimationFrame(frame) } }
+      frame()
+    }, 330)
+  }
+  function finish(cancel) {
+    const mine = d
+    if (!mine) return
+    d = null
+    clearTimeout(mine.timer)
+    if (!mine.ghost) return
+    mine.ghost.remove()
+    mine.row.classList.remove('grabbing')
+    blockUntil = performance.now() + 350
+    const to = [...list.children].indexOf(mine.row)
+    if (!cancel && to >= 0 && to !== mine.from) done(mine.from, to)
+  }
+  const rowAt = target => {
+    const row = target.closest('.row')
+    return row && row.parentElement === list && !target.closest('.dots,.artistLink,.sub') ? row : null
+  }
+  list.addEventListener('click', e => { if (performance.now() < blockUntil) { e.preventDefault(); e.stopPropagation() } }, { capture: true, signal: stop.signal })
+  list.addEventListener('pointerdown', e => {
+    const row = e.pointerType === 'mouse' && e.button === 0 && rowAt(e.target)
+    if (row) start(row, e.clientX, e.clientY, e.pointerId)
+  }, opt)
+  window.addEventListener('pointermove', e => {
+    if (!alive() || !d || d.pointer !== e.pointerId) return
+    if (d.ghost) { d.x = e.clientX; d.y = e.clientY }
+    else if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 7) finish(true)
+  }, opt)
+  window.addEventListener('pointerup', e => { if (alive() && d?.pointer === e.pointerId) finish(false) }, opt)
+  window.addEventListener('pointercancel', e => { if (alive() && d?.pointer === e.pointerId) finish(true) }, opt)
+  list.addEventListener('touchstart', e => {
+    finish(true)
+    const row = e.touches.length === 1 && rowAt(e.target)
+    if (row) start(row, e.touches[0].clientX, e.touches[0].clientY, 'touch')
+  }, { passive: true, signal: stop.signal })
+  list.addEventListener('touchmove', e => {
+    if (!d || d.pointer !== 'touch') return
+    const t = e.touches[0]
+    if (!d.ghost) { if (Math.hypot(t.clientX - d.x, t.clientY - d.y) > 8) finish(true); return }
+    if (e.cancelable) e.preventDefault()
+    d.x = t.clientX
+    d.y = t.clientY
+  }, { passive: false, signal: stop.signal })
+  list.addEventListener('touchend', () => { if (d?.pointer === 'touch') finish(false) }, opt)
+  list.addEventListener('touchcancel', () => { if (d?.pointer === 'touch') finish(true) }, opt)
+}
 function orderedCards(d, records, kind, resolve){
   const ordered=[...d.parent.children].map(el=>resolve(el.dataset.v))
   if(ordered.length!==records.length || new Set(ordered).size!==records.length || ordered.some(x=>!x))return records
-  if(d.parent.closest('.catalog,.sortLists'))return ordered
   return homePins.reorder(kind,records,ordered,resolve(d.row.dataset.v))
 }
 
@@ -558,6 +668,7 @@ function editMetadata(type, ids, preview) {
   const source = mobile ? db : catalogData
   const id = ids[0], song = type==='tracks', artist = type==='artist'
   const label = song?'歌曲':artist?'藝人':'專輯'
+  if(song && ids.length>1)return editTrackTree(ids)
   const lookup=new Map(source.tracks.map(t=>[t.id,t]))
   const rows = song?ids.map(k=>lookup.get(k)):[artist?{title:id}:source.albums.find(a=>a.id===id)]
   const single=rows.length===1
@@ -567,12 +678,13 @@ function editMetadata(type, ids, preview) {
   const field=(name,key,value,hint='')=>'<label>'+name+'<input class="'+key+'" maxlength="160" value="'+esc(value||'')+'" placeholder="'+esc(hint)+'"></label>'
   const fields=rows.map(t=>field(label+'名稱','metaTitle',t.title||t.name)).join('')
   const picks=single?Array.from({length:6},(_,i)=>'<button aria-label="原創封面 '+(i+1)+'"><img src="'+design(i)+'"></button>').join(''):''
-  const body='<section class="coverEditor '+type+'">'+(single?'<img class="coverPreview" src="'+esc(preview)+'">':'')+
+  const body='<section class="coverEditor'+(artist?' artist':'')+'">'+(single?'<img class="coverPreview" src="'+esc(preview)+'">':'')+
     '<div class="batchFields">'+fields+'</div>'+
     (song?field('藝人','metaArtist',common('artist'),'留空保留原藝人')+
     field('專輯','metaAlbum',album,!single||albumsForSong.length>1?'保留原專輯，輸入名稱即可移動':'留空設為單曲'):'')+
-    (single?'<small>原創封面</small><div class="coverGrid">'+picks+'</div><button class="localImage">'+icon('download')+'從本機上傳</button>':'')+
-    '<p role="alert"></p><button class="pill">儲存</button></section>'
+    (single?'<small>原創封面</small><div class="coverGrid">'+picks+'</div>':'')+
+    '<p role="alert"></p><div class="editorActions">'+(single?'<button class="localImage">'+icon('download')+'從本機上傳</button>':'')+
+    '<button class="pill">儲存</button></div></section>'
   if(mobile)show('編輯'+label,body)
   else dialog('編輯'+label,body)
   const pane=modal.querySelector('.coverEditor')
@@ -606,29 +718,175 @@ function editMetadata(type, ids, preview) {
       if(dest!==album || (credit && credit!==common('artist')))moveCredits(next,tracks,credit,dest===album?undefined:dest)
     }else if(name!==rows[0].title){
       const records=[...next.tracks,...next.albums]
-      if(artist?records.some(t=>t.artist===name):next.albums.some(a=>a.title===name))
+      if(!artist && next.albums.some(a=>a.title===name))
         return error('已有同名'+label+'，請編輯歌曲來移動歸屬')
       if(artist){
+        // A name that already exists merges the two artists; that cannot be undone, so ask once.
+        const owned=records.filter(t=>t.artist===name)
+        if(owned.length && pane.dataset.merge!==name){
+          pane.dataset.merge=name
+          pane.querySelector('.pill').textContent='確認合併'
+          return error('已有藝人「'+name+'」。「'+id+'」的 '+next.tracks.filter(t=>t.artist===id).length+' 首歌和 '+
+            next.albums.filter(a=>a.artist===id).length+' 張專輯將併入「'+name+'」，合併後無法復原。')
+        }
         for(const t of records)if(t.artist===id)t.artist=name
-        if(next.artistCovers[id])next.artistCovers[name]=next.artistCovers[id]
+        if(next.artistCovers[id] && !next.artistCovers[name])next.artistCovers[name]=next.artistCovers[id]
         delete next.artistCovers[id]
       }else next.albums.find(a=>a.id===id).title=name
     }
-    const key=artist?name:id
     modal.close()
-    if(mobile){
-      if(artist && name!==id){
-        homePins.renameArtist(id,name)
-        if(subject===id)subject=name
-        if(returnArtist===id)returnArtist=name
-      }
-      const {tracks,albums,singles,artistCovers,playlists}=next
-      send('save',{tracks,albums,singles,artistCovers,playlists, ...(jpeg?{preset:{type,id:key,jpeg}}:{})})
-    }else{
-      next.tracks=next.tracks.filter((t,i)=>t.artist!==source.tracks[i].artist||t.title!==source.tracks[i].title)
-        .map(({id,title,artist})=>({id,title,artist}))
-      delete next.playlists
-      send('metadata',{value:JSON.stringify(next),type,id,key,jpeg})
+    commitMetadata(source,next,{type,id,key:artist?name:id,jpeg})
+  }
+  if(artist)pane.querySelector('.metaTitle').oninput=()=>{
+    delete pane.dataset.merge
+    pane.querySelector('.pill').textContent='儲存'
+    pane.querySelector('[role=alert]').textContent=''
+  }
+}
+function commitMetadata(source,next,{type,id,key,jpeg='',quiet=false}){
+  const mobile = typeof LML !== 'undefined'
+  if(mobile){
+    if(type==='artist' && key!==id){
+      homePins.renameArtist(id,key)
+      if(subject===id)subject=key
+      if(returnArtist===id)returnArtist=key
     }
+    const {tracks,albums,singles,artistCovers,playlists}=next
+    send('save',{tracks,albums,singles,artistCovers,playlists, ...(jpeg?{preset:{type,id:key,jpeg}}:{})})
+  }else{
+    next.tracks=next.tracks.filter((t,i)=>t.artist!==source.tracks[i].artist||t.title!==source.tracks[i].title)
+      .map(({id,title,artist})=>({id,title,artist}))
+    delete next.playlists
+    send('metadata',{value:JSON.stringify(next),type,id,key,jpeg,...(quiet?{quiet:true}:{})})
+  }
+}
+// Several songs: artist -> singles / albums -> songs, every level foldable. Renaming moves only
+// the selected songs; a name that already exists merges, after a summary the user confirms.
+function editTrackTree(ids){
+  const mobile = typeof LML !== 'undefined'
+  const source = mobile ? db : catalogData
+  const lookup = new Map(source.tracks.map(t=>[t.id,t]))
+  const picked = ids.map(k=>lookup.get(k)).filter(Boolean)
+  const chosen = new Set(picked.map(t=>t.id))
+  const byArtist = new Map()
+  for(const t of picked){
+    if(!byArtist.has(t.artist))byArtist.set(t.artist,{singles:[],albums:new Map()})
+    const node=byArtist.get(t.artist)
+    const holders=source.albums.filter(a=>a.entries.some(e=>e.trackId===t.id))
+    if(!holders.length)node.singles.push(t)
+    for(const a of holders){
+      if(!node.albums.has(a.id))node.albums.set(a.id,[])
+      node.albums.get(a.id).push(t)
+    }
+  }
+  const fold = (open) => '<button type="button" class="fold" aria-expanded="'+open+'" aria-label="展開或收合">'+icon('collapse')+'</button>'
+  const song = t => '<div class="leaf"><input class="songTitle" data-id="'+esc(t.id)+'" maxlength="160" value="'+esc(t.title||t.name||'')+'" aria-label="歌名"></div>'
+  const many = picked.length > 20
+  let n = 0
+  const tree = [...byArtist].map(([name,node])=>{
+    const open = !many || n++ === 0
+    const groups = (node.singles.length ? '<div class="node albumNode" data-album=""><div class="nodeHead">'+fold(true)+'<span class="label">單曲</span><small>'+node.singles.length+' 首</small></div><div class="nodeBody">'+node.singles.map(song).join('')+'</div></div>' : '') +
+      [...node.albums].map(([aid,list])=>{
+        const a=source.albums.find(x=>x.id===aid), others=a.entries.filter(e=>!chosen.has(e.trackId)).length
+        return '<div class="node albumNode" data-album="'+esc(aid)+'"><div class="nodeHead">'+fold(true)+'<input class="albumName" maxlength="160" value="'+esc(a.title)+'" placeholder="留空設為單曲" aria-label="專輯名稱"><small title="'+(others?'這張專輯另有 '+others+' 首未選取，會留在原專輯':'')+'">'+(others?'已選 '+list.length+'/'+(list.length+others):list.length)+' 首</small></div><div class="nodeBody">'+list.map(song).join('')+'</div></div>'
+      }).join('')
+    return '<div class="node artistNode" data-artist="'+esc(name)+'"><div class="nodeHead">'+fold(open)+'<input class="artistName" maxlength="160" value="'+esc(name)+'" aria-label="藝人名稱"><small>'+new Set([...node.singles,...[...node.albums.values()].flat()]).size+' 首</small></div><div class="nodeBody"'+(open?'':' hidden')+'>'+groups+'</div></div>'
+  }).join('')
+  const body='<section class="coverEditor treeEditor"><p class="treeHint">改名只會移動所選的歌曲；改成已存在的名稱會合併。</p><div class="tree">'+tree+
+    '</div><p role="alert"></p><div class="editorActions"><button class="pill">儲存</button></div></section>'
+  if(mobile)show('編輯 '+picked.length+' 首歌曲',body)
+  else dialog('編輯 '+picked.length+' 首歌曲',body)
+  const pane=modal.querySelector('.treeEditor')
+  for(const node of pane.querySelectorAll('.artistNode'))
+    if(node.querySelector('.nodeBody').hidden)node.querySelector('.fold').setAttribute('aria-expanded','false')
+  pane.onclick=e=>{
+    const b=e.target.closest('.fold')
+    if(!b)return
+    const body=b.closest('.node').querySelector('.nodeBody'), open=body.hidden
+    body.hidden=!open
+    b.setAttribute('aria-expanded',String(open))
+  }
+  let summary=null
+  pane.oninput=e=>{
+    // One title per song, even when it is shown under several albums.
+    if(e.target.matches('.songTitle'))for(const f of pane.querySelectorAll('.songTitle'))
+      if(f!==e.target && f.dataset.id===e.target.dataset.id)f.value=e.target.value
+    summary=null
+    pane.querySelector('.pill').textContent='儲存'
+    pane.querySelector('[role=alert]').textContent=''
+  }
+  pane.querySelector('.pill').onclick=()=>{
+    const error=s=>pane.querySelector('[role=alert]').textContent=s
+    if(source!==(mobile?db:catalogData))return error('曲庫已變更，請重新開啟編輯')
+    const titles=new Map([...pane.querySelectorAll('.songTitle')].map(f=>[f.dataset.id,f.value.trim()]))
+    const artistNames=[...pane.querySelectorAll('.artistNode')].map(node=>({from:node.dataset.artist,to:node.querySelector('.artistName').value.trim(),node}))
+    if([...titles.values()].some(t=>!t) || artistNames.some(a=>!a.to))return error('請填寫歌名和藝人')
+    const next=structuredClone(source)
+    const tracks=new Map(next.tracks.map(t=>[t.id,t]))
+    const notes=[]
+    const renamed=new Map(artistNames.map(a=>[a.from,a.to]))
+    const otherArtists=new Set([...source.tracks.filter(t=>!chosen.has(t.id)).map(t=>t.artist),...source.albums.map(a=>a.artist)])
+    for(const {from,to} of artistNames){
+      if(to===from)continue
+      const count=picked.filter(t=>t.artist===from).length
+      if(otherArtists.has(to) || artistNames.some(a=>a.from!==from && (a.to===to)))notes.push('「'+from+'」的 '+count+' 首歌將併入藝人「'+to+'」')
+    }
+    for(const t of picked){
+      const k=tracks.get(t.id), title=titles.get(t.id)
+      if(title!==(k.title||k.name))k.title=k.name=title
+      k.artist=renamed.get(t.artist)
+    }
+    // Album moves: only the selected songs listed under the album leave it.
+    const touched=new Set()
+    for(const node of pane.querySelectorAll('.albumNode[data-album]:not([data-album=""])')){
+      const from=next.albums.find(a=>a.id===node.dataset.album)
+      const name=node.querySelector('.albumName').value.trim()
+      if(!from || name===from.title)continue
+      const moving=new Set([...node.querySelectorAll('.songTitle')].map(f=>f.dataset.id))
+      const owner=renamed.get(node.closest('.artistNode').dataset.artist)
+      from.entries=from.entries.filter(e=>!moving.has(e.trackId))
+      from.entries.forEach((e,i)=>e.number=i+1)
+      touched.add(from)
+      if(!name){
+        for(const k of moving)if(!next.albums.some(a=>a.entries.some(e=>e.trackId===k)) && !next.singles.includes(k))next.singles.push(k)
+        continue
+      }
+      let dest=next.albums.find(a=>a!==from && a.title===name && a.artist===owner) || next.albums.find(a=>a!==from && a.title===name)
+      if(dest && source.albums.some(a=>a.id===dest.id))notes.push(moving.size+' 首歌將併入專輯「'+name+'」')
+      if(!dest){
+        dest={id:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join(''),title:name,artist:owner,year:0,entries:[]}
+        next.albums.push(dest)
+      }
+      for(const k of moving)if(!dest.entries.some(e=>e.trackId===k))dest.entries.push({trackId:k,number:dest.entries.length+1})
+      next.singles=next.singles.filter(k=>!moving.has(k))
+      touched.add(dest)
+    }
+    const gone=new Set(next.albums.filter(a=>!a.entries.length).map(a=>a.id))
+    next.albums=next.albums.filter(a=>!gone.has(a.id))
+    for(const p of next.playlists||[])if(gone.has(p.coverAlbum))p.coverAlbum=null
+    // An album keeps an artist that still sings on it.
+    for(const a of next.albums){
+      const credits=a.entries.map(e=>tracks.get(e.trackId)?.artist).filter(Boolean)
+      if(credits.length && !credits.includes(a.artist))a.artist=renamed.has(a.artist)&&credits.includes(renamed.get(a.artist))?renamed.get(a.artist):credits[0]
+    }
+    const left=new Set([...next.tracks.map(t=>t.artist),...next.albums.map(a=>a.artist)])
+    for(const [from,to] of renamed){
+      if(from===to || left.has(from))continue
+      if(next.artistCovers[from] && !next.artistCovers[to])next.artistCovers[to]=next.artistCovers[from]
+      delete next.artistCovers[from]
+    }
+    if(notes.length && summary!==notes.join('\n')){
+      summary=notes.join('\n')
+      pane.querySelector('.pill').textContent='確認合併'
+      return error(notes.join('；')+'。合併後無法復原，確認後按「確認合併」。')
+    }
+    for(const [from,to] of renamed)if(from!==to && !left.has(from)){
+      homePins.renameArtist(from,to)
+      // Keep an open artist page on the artist that now holds its songs.
+      if(mobile){ if(subject===from)subject=to; if(returnArtist===from)returnArtist=to }
+      else{ if(route==='artist' && selected===from)selected=to; if(returnArtist===from)returnArtist=to }
+    }
+    modal.close()
+    commitMetadata(source,next,{type:'tracks',id:ids[0],key:ids[0]})
   }
 }

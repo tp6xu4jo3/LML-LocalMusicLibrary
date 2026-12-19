@@ -29,6 +29,246 @@ function bindScrub(range, move, end) {
   range.oninput = () => move(+range.value)
   range.onchange = () => end(+range.value)
 }
+// Online lyrics from LRCLIB, following LyricsTool/sources.py: a result counts only when the
+// title matches and its length is within 3 seconds of the local file.
+const lyricNoise = /【[^】]*】|\[[^\]]*\]|[(（][^)）]*(official|music video|m\/v|\bmv\b|lyric|audio|video|visuali[sz]er|動態歌詞|歌詞|官方|完整版|高音質|\b4k\b|\bhd\b)[^)）]*[)）]|\b(official\s+(music\s+)?video|official\s+audio|lyrics?\s+video|music\s+video|m\/v|mv)\b/gi
+const lyricKey = (s) => {
+  const bare = searchKey(String(s || '').replace(/\(.*?\)|（.*?）|\[.*?\]|【.*?】/g, '')).replace(/[\p{P}\p{S}_]+/gu, '')
+  return bare || searchKey(s)
+}
+// Channel decorations only at the end, so names like "Official髭男dism" stay whole.
+function cleanArtist(name) {
+  let s = String(name || '').trim(), was
+  do {
+    was = s
+    s = s.replace(/\s*-\s*topic$/i, '').replace(/\s*(official\s*(youtube\s*)?channel|official|vevo|channel|官方頻道|官方|頻道)$/i, '')
+      .replace(/[\s\-–|/·]+$/, '').trim()
+  } while (s !== was)
+  return s || String(name || '').trim()
+}
+// Video titles name the artist too: "ヨルシカ - 晩餐歌", "ヨルシカ「晩餐歌」". Keep the part that is not the artist.
+function dropArtist(title, artist) {
+  const quoted = title.match(/[「『](.+?)[」』]/)
+  if (quoted) {
+    const outside = lyricKey(title.replace(quoted[0], ' '))
+    if (!outside || (artist && lyricKey(artist).includes(outside))) title = quoted[1]
+  }
+  const parts = title.split(/\s+[-–—|]\s+|\s*[｜]\s*/)
+  if (parts.length > 1 && artist) {
+    const rest = parts.filter((p) => lyricKey(p) !== lyricKey(artist) && !lyricKey(artist).includes(lyricKey(p)))
+    if (rest.length && rest.length < parts.length) title = rest.join(' ')
+  }
+  // "告白氣球 Jay Chou 周杰倫": artist words at either end, only when they make up a whole name.
+  if (artist) {
+    const names = artist.split(/\s*[\/&、,×]\s*|\s+(?:feat\.?|ft\.?)\s+/i).filter(Boolean)
+    const known = new Set(names.flatMap((n) => n.split(/\s+/)).map(lyricKey))
+    const words = title.split(/\s+/)
+    const whole = (cut) => names.some((n) => n.split(/\s+/).every((w) => cut.has(lyricKey(w))))
+    for (const end of ['tail', 'head']) {
+      const cut = new Set()
+      let keep = words.length
+      if (end === 'tail') while (keep > 1 && known.has(lyricKey(words[keep - 1]))) cut.add(lyricKey(words[--keep]))
+      else while (words.length - cut.size > 1 && known.has(lyricKey(words[cut.size]))) cut.add(lyricKey(words[cut.size]))
+      if (cut.size && whole(cut)) {
+        title = end === 'tail' ? words.slice(0, keep).join(' ') : words.slice(cut.size).join(' ')
+        break
+      }
+    }
+  }
+  return title
+}
+// The names to look a song up with: video titles carry tags like 【MV】 and sometimes the artist.
+function lyricQuery(song) {
+  const artist = cleanArtist(song?.artist === '本機音樂' ? '' : song?.artist)
+  const title = dropArtist(String(song?.title || song?.name || '').replace(lyricNoise, ' ').replace(videoTags, ' ')
+    .replace(/[\[［(（【]\s*[\]］)）】]/g, ' ').replace(/\s+/g, ' ').trim(), artist)
+  return { title: title || String(song?.title || song?.name || ''), artist }
+}
+// The name a downloaded song keeps. Gentler than lyricQuery: only brackets that hold video tags
+// go, so "(Acoustic ver.)" or "[feat. X]" stay.
+const videoTag = 'official|music\\s*video|m\\/v|\\bmv\\b|\\bpv\\b|lyrics?|audio|video|visuali[sz]er|動態歌詞|歌詞|官方|完整版|高音質|\\b4k\\b|\\bhd\\b'
+const videoTags = new RegExp('【[^】]*(' + videoTag + ')[^】]*】|[\\[［][^\\]］]*(' + videoTag + ')[^\\]］]*[\\]］]|[(（][^)）]*(' + videoTag + ')[^)）]*[)）]', 'gi')
+function tidyTitle(song) {
+  const original = String(song?.title || song?.name || '').trim()
+  const artist = cleanArtist(song?.artist === '本機音樂' ? '' : song?.artist)
+  let title = original.replace(videoTags, ' ')
+    .replace(/\b(official\s+(music\s+)?video|official\s+audio|lyrics?\s+video|music\s+video)\b/gi, ' ')
+    .replace(/(^|\s)(mv|pv|m\/v)(?=\s|[「『]|$)/gi, ' ').replace(/[\[［(（【]\s*[\]］)）】]/g, ' ')
+    .replace(/\s+/g, ' ').trim()
+  title = dropArtist(title, artist).replace(/^[\s\-–—|｜]+|[\s\-–—|｜]+$/g, '').trim()
+  return title || original
+}
+// After a download: tidy the new songs' names, saved like any edit. Returns whether it saved.
+function tidyDownloads(ids) {
+  const mobile = typeof LML !== 'undefined'
+  const source = mobile ? db : catalogData
+  if (!source) return false
+  const next = structuredClone(source)
+  const byId = new Map(next.tracks.map((t) => [t.id, t]))
+  const renamed = new Map()
+  for (const id of ids) {
+    const t = byId.get(id)
+    if (!t) continue
+    const title = tidyTitle(t), artist = t.artist === '本機音樂' ? t.artist : cleanArtist(t.artist)
+    if (title !== (t.title || t.name)) t.title = t.name = title
+    if (artist && artist !== t.artist) {
+      renamed.set(t.artist, artist)
+      t.artist = artist
+    }
+  }
+  if (next.tracks.every((t, i) => t.title === source.tracks[i].title && t.artist === source.tracks[i].artist)) return false
+  for (const a of next.albums)
+    if (renamed.has(a.artist) && a.entries.every((e) => byId.get(e.trackId)?.artist === renamed.get(a.artist))) a.artist = renamed.get(a.artist)
+  commitMetadata(source, next, { type: 'tracks', id: ids[0], key: ids[0], quiet: true })
+  return true
+}
+function artistTitles(artist) {
+  const list = typeof LML !== 'undefined' ? [...tracks.values()] : songs
+  return list.filter((t) => t.artist === artist).map((t) => t.title || t.name || '').join('')
+}
+function parseLrc(text) {
+  const rows = []
+  for (const line of String(text || '').split(/\r\n?|\n/)) {
+    const tags = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)]
+    const body = line.replace(/\[[^\]]*\]/g, '').trim()
+    for (const [, m, s] of tags) rows.push({ ms: Math.round((+m * 60 + +s) * 1000), text: body })
+  }
+  rows.sort((a, b) => a.ms - b.ms)
+  const keys = '作词|作曲|编曲|作詞|編曲|制作|製作|出品|混音|母带|母帶|录音|錄音|和声|和聲|吉他|贝斯|貝斯|鼓|监制|監製|企划|企劃|统筹|統籌|发行|發行|封面|词|詞|曲|OP|SP|Lyric|Compos|Produc|Arrang|Mix|Master|Record|Studio|Vocal|Guitar|Bass|Drum'
+  const credit = new RegExp('^[^:：]{0,40}(' + keys + ')[^:：]{0,40}[:：]', 'i')
+  const ad = /网易云|網易雲|云上工作室|本歌曲来自|流量扶持|现金激励|著作权|著作權|未经许可|未經許可|商业用途|QQ音乐|酷狗|音乐人|版权所有|版權所有/
+  const kept = rows.filter((r) => r.text && !credit.test(r.text) && !ad.test(r.text))
+  // Credits come as a block at the head or tail: drop any leading or trailing "label: value" run.
+  const colon = /^[^:：]{1,40}[:：]/
+  while (kept.length && colon.test(kept[0].text)) kept.shift()
+  while (kept.length && colon.test(kept.at(-1).text)) kept.pop()
+  return kept
+}
+// +1 per Traditional-only character, -1 per Simplified-only character.
+function scriptScore(text) {
+  const { fold, traditional } = variantMaps()
+  let score = 0
+  for (const ch of text) {
+    if (traditional.has(ch)) score--
+    else if (fold.has(ch)) score++
+  }
+  return score
+}
+// Simplified lyrics become Traditional when the artist's own titles are written in Traditional.
+function traditionalIf(text, titles) {
+  if (/[\u3040-\u30ff]/.test(text) || scriptScore(titles) <= 0 || scriptScore(text) >= 0) return text
+  return toTraditional(text)
+}
+// { lines, match } when found, { instrumental } for an instrumental, { error } when LRCLIB could
+// not be reached, {} when nothing matches.
+// New downloads get lyrics from LRCLIB, one song at a time, never replacing lyrics a song has.
+const autoLyricsOn = () => localStorage.getItem('autoLyrics') !== 'off'
+const lyricWaiting = []
+let lyricWorking = false
+async function autoLyrics(ids) {
+  if (!autoLyricsOn()) return
+  lyricWaiting.push(...ids.filter((id) => !lyricWaiting.includes(id)))
+  if (lyricWorking) return
+  lyricWorking = true
+  let found = 0, missed = 0
+  try {
+    while (lyricWaiting.length) {
+      const id = lyricWaiting.shift()
+      const mobile = typeof LML !== 'undefined'
+      const song = mobile ? tracks.get(id) : songs.find((s) => s.file === id)
+      if (!song || song.lyrics) continue
+      const query = lyricQuery(song)
+      const result = query.title ? await findLyrics({ ...query, seconds: song.seconds, titles: artistTitles(query.artist) }) : {}
+      const now = mobile ? tracks.get(id) : songs.find((s) => s.file === id)
+      if (!result.lines?.length || !now || now.lyrics) {
+        if (!result.lines?.length) missed++
+        continue
+      }
+      const value = JSON.stringify(result.lines)
+      if (mobile) now.lyrics = value
+      else for (const t of [...songs, ...queue, ...albums.flatMap((a) => a.tracks)]) if (t.file === id) t.lyrics = value
+      send('lyrics', { id, value, onlyEmpty: true })
+      found++
+    }
+  } finally {
+    lyricWorking = false
+  }
+  if (found || missed) toast(found ? '已自動找到 ' + found + ' 首歌詞' + (missed ? '，' + missed + ' 首未找到歌詞' : '') : '未找到歌詞')
+}
+// The phone apps block network loads in their pages, so there the app asks LRCLIB for us and
+// answers with lrclibDone(); the desktop page asks directly.
+const lrclibWaiting = new Map()
+let lrclibCount = 0
+function lrclibDone(request, status, body) {
+  const done = lrclibWaiting.get(request)
+  lrclibWaiting.delete(request)
+  if (done) done({ status, body })
+}
+function lrclibRequest(path, params) {
+  if (typeof LML === 'undefined')
+    return (async () => {
+      const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000)
+      try {
+        const r = await fetch('https://lrclib.net/api/' + path + '?' + new URLSearchParams(params), { signal: stop.signal })
+        return { status: r.status, body: r.ok ? await r.text() : '' }
+      } finally {
+        clearTimeout(timer)
+      }
+    })()
+  return new Promise((resolve) => {
+    const request = 'q' + ++lrclibCount
+    const timer = setTimeout(() => lrclibDone(request, 0, ''), 25000)
+    lrclibWaiting.set(request, (r) => {
+      clearTimeout(timer)
+      resolve(r)
+    })
+    send('lrclib', { request, path, params: Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])) })
+  })
+}
+async function findLyrics({ title, artist = '', seconds = 0, titles = '' }) {
+  const get = async (path, params) => {
+    const r = await lrclibRequest(path, params)
+    if (r.status === 404) return null
+    if (r.status !== 200) throw new Error('LRCLIB ' + r.status)
+    return JSON.parse(r.body)
+  }
+  const want = lyricKey(title)
+  if (!want) return {}
+  const finish = (lines, c) => {
+    const all = lines.map((l) => l.text).join('\n')
+    if (traditionalIf(all, titles) !== all) lines = lines.map((l) => ({ ms: l.ms, text: toTraditional(l.text) }))
+    return { lines, match: (c.artistName ? c.artistName + ' - ' : '') + c.trackName }
+  }
+  try {
+    const candidates = []
+    if (artist && seconds >= 1) {
+      const exact = await get('get', { artist_name: artist, track_name: title, duration: Math.round(seconds) })
+      if (exact) candidates.push(exact)
+    }
+    // Timed lyrics win over plain ones, so keep looking past an exact match that has no timing.
+    if (!candidates[0]?.syncedLyrics) candidates.push(...((await get('search', { q: (artist + ' ' + title).trim() })) || []))
+    if (!candidates.length && artist) candidates.push(...((await get('search', { track_name: title })) || []))
+    let plain = null, instrumental = false
+    for (const c of candidates) {
+      const name = lyricKey(c.trackName)
+      if (name !== want && !name.includes(want)) continue
+      if (seconds >= 1 && Math.abs((c.duration || 0) - seconds) > 3) continue
+      if (c.instrumental) {
+        instrumental = true
+        continue
+      }
+      const timed = c.syncedLyrics ? parseLrc(c.syncedLyrics) : []
+      if (timed.length) return finish(timed, c)
+      if (!plain && c.plainLyrics) {
+        const lines = c.plainLyrics.split(/\r\n?|\n/).map((s) => s.trim()).filter(Boolean).map((text) => ({ ms: null, text }))
+        if (lines.length) plain = finish(lines, c)
+      }
+    }
+    return plain || (instrumental ? { instrumental: true } : {})
+  } catch {
+    return { error: true }
+  }
+}
 const Lyrics = (() => {
   const mobile = typeof LML !== 'undefined'
   const track = () => (mobile ? tracks.get(current) : current)
@@ -49,22 +289,58 @@ const Lyrics = (() => {
     full = false,
     last = -2,
     lines = [],
-    edit = null
+    edit = null,
+    opening = false,
+    covering = null
   const id = () => (mobile ? current : current?.file)
   function close() {
     if (mobile && full) send('focus', { on: stage.classList.contains('immersed') })
     const panel = stage.querySelector('.verses')
     if (panel && !panel.dataset.leaving) {
       panel.dataset.leaving = 'true'
-      panel.animate([{transform:'translateY(0)'},{transform:'translateY(100%)'}], slide).onfinish = () => {
+      // The reverse of opening: the song page is already back under the panel as it slides away.
+      stage.classList.remove('verseFull')
+      stage.classList.add('leaving')
+      endCovering()
+      panel.animate(sliding.slice().reverse(), slide).onfinish = () => {
         if (panel.isConnected) finishClose()
       }
     } else finishClose()
   }
+  // The panel is clipped to its own box as it slides, so it appears from (and goes back into)
+  // its bottom edge: the progress bar on phones, the bottom of the song page on the desktop.
+  const sliding = [{ transform: 'translateY(100%)', clipPath: 'inset(0 0 100% 0)' }, { transform: 'translateY(0)', clipPath: 'inset(0 0 0 0)' }]
   const slide = { duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 260, easing:'cubic-bezier(.2,.75,.3,1)' }
+  // Opening: the album art stays only above the panel's rising top edge, so the panel covers it.
+  // Tracked on the art, not the panel, so a re-render mid-slide (lyrics finishing loading)
+  // carries on instead of leaving the art showing.
+  function endCovering() {
+    covering?.art.cancel()
+    covering = null
+    stage.classList.remove('entering')
+  }
+  function coverArt(panel) {
+    const art = stage.querySelector(mobile ? '.scene img' : '.stageArt')
+    const a = art?.getBoundingClientRect(), p = panel.getBoundingClientRect()
+    if (!slide.duration || !a?.height || !p.height) return
+    // The top edge rises from the panel's bottom (p.bottom) to its top (p.top); find when it
+    // reaches the art's bottom and top. Offsets share the slide's easing, so they stay in step.
+    const at = (y) => Math.min(1, Math.max(0, (p.bottom - y) / p.height))
+    const from = at(a.bottom), to = Math.max(at(a.top), from)
+    stage.classList.add('entering')
+    const anim = art.animate([
+      { clipPath: 'inset(0 0 0 0)', offset: 0 },
+      { clipPath: 'inset(0 0 0 0)', offset: from },
+      { clipPath: 'inset(0 0 100% 0)', offset: to },
+      { clipPath: 'inset(0 0 100% 0)', offset: 1 },
+    ], slide)
+    covering = { art: anim, panel: panel.animate(sliding, slide) }
+    anim.onfinish = () => { if (covering?.art === anim) endCovering() }
+  }
   function finishClose() {
+    endCovering()
     active = full = false
-    stage.classList.remove('sing', 'verseFull')
+    stage.classList.remove('sing', 'verseFull', 'leaving')
     stage.querySelector('.verses')?.remove()
     if (mobile) motion()
   }
@@ -72,6 +348,7 @@ const Lyrics = (() => {
     if (active) return close()
     if (!track()) return
     active = true
+    opening = true
     render()
   }
   let cachedKey, cachedText
@@ -105,7 +382,8 @@ const Lyrics = (() => {
       button('pencil', '編輯歌詞') +
       button('collapse', '收起歌詞') +
       '</nav><article>' +
-      (lines.map((l) => '<p>' + esc(l.text) + '</p>').join('') || '<p>尚無歌詞</p>') +
+      (lines.map((l, i) => '<p' + (l.ms != null ? ' class="seekable" data-i="' + i + '"' : '') + '>' + esc(l.text) + '</p>').join('') ||
+        '<div class="noLyrics"><p>尚無歌詞</p><button type="button" class="pill autoFind">' + icon('search') + '自動找歌詞</button></div>') +
       '</article>'
     const follow = document.createElement('button')
     follow.className = 'followTime'
@@ -130,8 +408,17 @@ const Lyrics = (() => {
       last = -2
       tick()
     }
+    // Tapping a timed line plays from it; the panel always shows the playing song.
+    const shownSong = id()
+    article.onclick = (e) => {
+      const line = e.target.closest('p.seekable')
+      if (!line || id() !== shownSong) return
+      seekTo(lines[+line.dataset.i].ms)
+      follow.hidden = true
+      last = -2
+      setTimeout(tick, 60)
+    }
     stage.append(panel)
-    panel.animate([{transform:'translateY(100%)'},{transform:'translateY(0)'}], slide)
     if (mobile) {
       const sizeLyrics = () =>
         stage.style.setProperty(
@@ -155,9 +442,21 @@ const Lyrics = (() => {
         motion()
       }
     }
-    pencil.onclick = editor
+    pencil.onclick = () => editor()
+    const autoFind = panel.querySelector('.autoFind')
+    if (autoFind) autoFind.onclick = () => editor(true)
     x.onclick = close
     panel.onclick = (e) => e.stopPropagation()
+    // Placed last, once the panel has its final size (phones size it to the progress bar).
+    if (opening) {
+      opening = false
+      coverArt(panel)
+    } else if (covering) {
+      // Re-rendered mid-slide: the new panel picks the slide up where the old one was.
+      const next = panel.animate(sliding, slide)
+      next.currentTime = covering.art.currentTime
+      covering.panel = next
+    }
   }
   function tick() {
     if (edit) {
@@ -188,7 +487,8 @@ const Lyrics = (() => {
       })
     }
   }
-  function editor() {
+  // autoFind: opened from "自動找歌詞"; look the song up at once and fill the editor with it.
+  function editor(autoFind = false) {
     const song = track(),
       songId = id(),
       songLength = length()
@@ -199,8 +499,10 @@ const Lyrics = (() => {
     const root = document.createElement('section')
     root.className = 'lineEditor'
     root.innerHTML =
-      '<nav><b>編輯歌詞</b><input hidden type="file" accept=".txt,.lrc,text/plain"><span class="lyricTools"><button>-0.25s</button><button>清除時間</button>' +
-      button('download', '匯入 TXT / LRC') + button('upload', '匯出 LRC') + '</span><button>教學</button>' +
+      '<nav><b>編輯歌詞</b><input hidden type="file" accept=".txt,.lrc,text/plain"><span class="lyricTools">' +
+      button('undo', '上一步') +
+      '<span class="nudge"><button type="button" title="全部提前 0.25 秒">−0.25s</button><button type="button" title="全部延後 0.25 秒">+0.25s</button></span>' +
+      '<button type="button">清除時間</button>' + button('more', '更多') + '</span>' +
       '<button class="pill">儲存</button>' +
       button('x', '取消') +
       '</nav><article></article><aside>' +
@@ -213,7 +515,7 @@ const Lyrics = (() => {
       range = root.querySelector('[type=range]'),
       box = root.querySelector('article'),
       msg = root.querySelector('output')
-    const [offset, clear, load, exportLrc, help, save, cancel] = root.querySelectorAll('nav button')
+    const [back, earlier, later, clear, more, save, cancel] = root.querySelectorAll('nav button')
     const undo = []
     const snapshot = () => Array.from(box.children, r => ({ raw:r.children[1].value,text:r.lastChild.value }))
     const caret = () => {
@@ -221,19 +523,25 @@ const Lyrics = (() => {
       if (row?.parentElement !== box) return null
       return { row: Array.prototype.indexOf.call(box.children, row), field: Array.prototype.indexOf.call(row.children, field), start: field.selectionStart, end: field.selectionEnd }
     }
-    function remember() { undo.push({ rows: snapshot(), caret: caret() }); if (undo.length > 100) undo.shift() }
+    const syncUndo = () => { back.disabled = !undo.length }
+    function remember() { undo.push({ rows: snapshot(), caret: caret() }); if (undo.length > 100) undo.shift(); syncUndo() }
+    function restore() {
+      const previous = undo.pop()
+      syncUndo()
+      if (!previous) return
+      const at = previous.caret || caret()
+      fill(previous.rows)
+      if (!at) return
+      const field = box.children[Math.min(at.row, box.children.length - 1)].children[at.field]
+      field.focus()
+      if (at.start != null) field.setSelectionRange(Math.min(at.start, field.value.length), Math.min(at.end, field.value.length))
+    }
+    back.onclick = restore
     const parseTime = raw => { const m = raw.match(/^(\d+):([0-5]?\d(?:\.\d{1,3})?)$/); return m ? Math.round((+m[1]*60 + +m[2])*1000) : null }
     root.addEventListener('keydown',e=>{
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='z' && !e.shiftKey && !e.isComposing) {
         e.preventDefault()
-        const previous=undo.pop()
-        if(!previous) return
-        const at=previous.caret || caret()
-        fill(previous.rows)
-        if(!at) return
-        const field=box.children[Math.min(at.row,box.children.length-1)].children[at.field]
-        field.focus()
-        if(at.start!=null) field.setSelectionRange(Math.min(at.start,field.value.length),Math.min(at.end,field.value.length))
+        restore()
       }
     })
     const stamp = (ms) => time(ms / 1000) + '.' + String(Math.floor((ms % 1000) / 10)).padStart(2, '0')
@@ -252,7 +560,6 @@ const Lyrics = (() => {
       row.addEventListener('focusin', () => select(row))
       const markTime = () => { if (!same()) return elsewhere(); remember(); select(row); at.value = stamp(clock()) }
       mark.onclick = markTime
-      at.addEventListener('click',markTime)
       for (const field of [at,txt]) field.addEventListener('beforeinput',e=>{
         if (!e.isComposing && !(field===txt && e.inputType==='deleteContentBackward' && !txt.selectionStart && !txt.selectionEnd && box.children.length>1)) remember()
       })
@@ -317,7 +624,13 @@ const Lyrics = (() => {
       select(box.firstChild)
     }
     fill(lines)
-    load.onclick = () => file.click()
+    syncUndo()
+    more.onclick = () => actionPopup(more, [
+      ['重新找歌詞', () => findDialog()],
+      ['匯入 TXT / LRC', () => file.click()],
+      ['匯出 LRC', exportLrc],
+      ['教學', help],
+    ])
     file.onchange = async () => {
       if (!file.files[0]) return
       const data=await file.files[0].text()
@@ -336,7 +649,7 @@ const Lyrics = (() => {
       } else fill(data.split(/\r\n?|\n/).filter(Boolean).map(text=>({text})))
       file.value=''
     }
-    exportLrc.onclick=()=>{
+    function exportLrc() {
       const records=snapshot().filter(r=>r.text.trim())
       if(records.some(r=>parseTime(r.raw)==null)) return toast('匯出 LRC 前請設定每句時間')
       const blob=new Blob([records.map(r=>'['+r.raw+']'+r.text).join('\n')],{type:'text/plain;charset=utf-8'})
@@ -345,17 +658,101 @@ const Lyrics = (() => {
       link.href=url;link.download=(song.title||'lyrics')+'.lrc';link.click()
       setTimeout(()=>URL.revokeObjectURL(url),1000)
     }
-    help.onclick=()=>{
+    function help() {
       const panel=document.createElement('dialog')
       panel.className = 'lyricHelp'
       panel.innerHTML = '<div class="heading"><h2>歌詞編輯教學</h2>' + button('x','關閉') + '</div>' +
-        '<p>貼上多行文字，或匯入 TXT／LRC。每行會成為一句歌詞。</p>' +
-        '<p>拖曳進度條定位，點碼表或時間欄記錄當前時間。點文字欄只會編輯文字。</p>' +
-        '<p>按 -0.25s 將已設定的時間全部提前 0.25 秒，最早為 0 秒。按 Ctrl+Z 復原。</p>' +
-        '<p>儲存前請依序設定每句的時間，或全部清除。可用匯出按鈕另存 LRC。</p>'
+        '<p>貼上多行文字，或從「更多」匯入 TXT／LRC、找網路歌詞。每行會成為一句歌詞。</p>' +
+        '<p>拖曳進度條定位，點碼表記錄當前時間。點時間欄可以手動輸入，點文字欄只會編輯文字。</p>' +
+        '<p>按 −0.25s／+0.25s 將已設定的時間全部提前或延後 0.25 秒，最早為 0 秒。按上一步或 Ctrl+Z 復原。</p>' +
+        '<p>儲存前請依序設定每句的時間，或全部清除。可從「更多」匯出 LRC。</p>'
       panel.oncancel=e=>e.preventDefault();root.append(panel);panel.querySelector('button').onclick=()=>{panel.close();panel.remove()};panel.showModal()
     }
-    offset.onclick=()=>{ remember();for(const row of box.children){const at=row.children[1],v=parseTime(at.value);if(v!=null)at.value=stamp(Math.max(0,v-250))} }
+    const shift = (ms) => {
+      remember()
+      for (const row of box.children) {
+        const at = row.children[1], v = parseTime(at.value)
+        if (v != null) at.value = stamp(Math.min(songLength, Math.max(0, v + ms)))
+      }
+    }
+    earlier.onclick = () => shift(-250)
+    later.onclick = () => shift(250)
+    // Looks a song up on LRCLIB with names the user has checked; the result only fills the
+    // editor (undoable) and is written when the user saves.
+    async function autoSearch() {
+      const meta = lyricQuery(song)
+      if (!meta.title) return findDialog()
+      toast('正在從 LRCLIB 找歌詞…')
+      const result = await findLyrics({ ...meta, seconds: songLength / 1000, titles: artistTitles(meta.artist) })
+      if (!root.isConnected) return
+      if (result.lines?.length) {
+        remember()
+        fill(result.lines)
+        toast('已找到「' + result.match + '」，確認後按「儲存」')
+      } else
+        findDialog(result.error ? '無法連線到 LRCLIB，請檢查網路後再試一次。'
+          : result.instrumental ? 'LRCLIB 標示這首是純音樂，沒有歌詞。'
+          : '沒有自動找到歌詞。可能是歌名或藝人不正確，或 LRCLIB 沒有這首歌；可以修改後重新搜尋。')
+    }
+    function findDialog(message = '') {
+      const meta = lyricQuery(song)
+      const panel = document.createElement('dialog')
+      panel.className = 'lyricHelp lyricFind'
+      panel.innerHTML = '<div class="heading"><h2>找歌詞</h2>' + button('x', '關閉') + '</div>' +
+        '<p class="hint">請確認歌名和藝人正確，不正確可能找不到或找錯，可以直接修改。這裡的修改只用來搜尋，不會改歌曲資訊。</p>' +
+        '<label>歌名<input class="findTitle" maxlength="160"></label><label>藝人<input class="findArtist" maxlength="160"></label>' +
+        '<p class="findStatus" role="status"></p><div class="findPreview"></div>' +
+        '<div class="actions"><button type="button" class="findGo pill">搜尋</button></div>'
+      const [titleField, artistField] = panel.querySelectorAll('input')
+      titleField.value = meta.title
+      artistField.value = meta.artist
+      const status = panel.querySelector('.findStatus'), preview = panel.querySelector('.findPreview'),
+        actions = panel.querySelector('.actions')
+      status.textContent = message
+      const shut = () => { panel.close(); panel.remove() }
+      panel.querySelector('.heading button').onclick = shut
+      panel.oncancel = e => { e.preventDefault(); shut() }
+      let found = null
+      async function search() {
+        const title = titleField.value.trim(), artist = artistField.value.trim()
+        if (!title) return (status.textContent = '請填寫歌名')
+        status.textContent = '搜尋中…'
+        preview.replaceChildren()
+        actions.innerHTML = '<button type="button" class="findGo pill" disabled>搜尋</button>'
+        const result = await findLyrics({ title, artist, seconds: songLength / 1000, titles: artistTitles(artist) })
+        if (!panel.isConnected) return
+        found = result.lines?.length ? result : null
+        actions.innerHTML = found
+          ? '<button type="button" class="findGo">重新搜尋</button><button type="button" class="findUse pill">放進編輯器</button>'
+          : '<button type="button" class="findGo pill">重新搜尋</button>'
+        if (result.error) status.textContent = '無法連線到 LRCLIB，請檢查網路後再試一次。'
+        else if (result.instrumental) status.textContent = 'LRCLIB 標示這首是純音樂，沒有歌詞。'
+        else if (!found) status.textContent = '找不到歌詞。可能是歌名或藝人不正確，或 LRCLIB 沒有這首歌。'
+        else {
+          const timed = found.lines[0].ms != null
+          const filled = snapshot().some(r => r.text.trim())
+          status.textContent = '找到「' + found.match + '」，' + (timed ? '有時間' : '沒有時間') + '，共 ' + found.lines.length + ' 句。' +
+            (filled ? '放進編輯器會取代目前的歌詞，可以按上一步復原。' : '')
+          preview.innerHTML = found.lines.slice(0, 8).map(l => '<p>' + (l.ms != null ? '<span>' + stamp(l.ms) + '</span>' : '') + esc(l.text) + '</p>').join('') +
+            (found.lines.length > 8 ? '<p class="more">…</p>' : '')
+        }
+        bind()
+      }
+      function bind() {
+        panel.querySelector('.findGo').onclick = search
+        const use = panel.querySelector('.findUse')
+        if (use) use.onclick = () => {
+          remember()
+          fill(found.lines)
+          shut()
+          toast('已放進編輯器，確認後按「儲存」')
+        }
+      }
+      bind()
+      for (const field of [titleField, artistField]) field.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) search() }
+      root.append(panel)
+      panel.showModal()
+    }
     clear.onclick = () => {
       remember()
       for (const row of box.children) row.children[1].value = ''
@@ -385,6 +782,7 @@ const Lyrics = (() => {
       msg.textContent = stamp(+range.value)
     }
     edit = { range, paint, drag: false, done, same }
+    if (autoFind) autoSearch()
     bindScrub(
       range,
       (v) => {

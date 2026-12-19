@@ -113,12 +113,51 @@ function step(d, auto = false) {
     return
   }
   if (auto && index === queue.length - 1 && !repeat) {
-    audio.currentTime = 0
-    return
+    // With repeat off the music keeps going: another random pick, as on the home page.
+    let more = randomSelection().filter((t) => !queue.includes(t))
+    if (!more.length) more = randomSelection().filter((t) => t !== current)
+    if (!more.length) {
+      audio.currentTime = 0
+      return
+    }
+    queue.push(...more)
+    base.push(...more)
   }
   index = (index + d + queue.length) % queue.length
   current = queue[index]
   play()
+}
+// Play a song right after the current one; a song already waiting in the queue moves there.
+function playNext(song) {
+  if (!current || !queue.length) return start([song])
+  if (song === current) return toast('這首歌正在播放')
+  // Positions, not indexOf: a long session can hold the same song more than once.
+  for (let at = queue.length - 1; at >= 0; at--)
+    if (queue[at] === song && at !== index) {
+      queue.splice(at, 1)
+      if (at < index) index--
+    }
+  queue.splice(index + 1, 0, song)
+  const was = base.indexOf(song)
+  if (was >= 0) base.splice(was, 1)
+  base.splice(base.indexOf(current) + 1, 0, song)
+  toast('已插入下一首')
+  if (modal.open && modal.querySelector('.queueRows')) showQueue(true)
+}
+function showQueue(keepScroll = false) {
+  const top = modal.scrollTop
+  dialog('播放佇列', '<small class="hint">長按歌曲即可拖曳排序</small><div class="queueRows">' + rows(queue, false, 'jump') + '</div>')
+  const list = modal.querySelector('.queueRows')
+  sortableList(list, modal, (from, to) => {
+    const [song] = queue.splice(from, 1)
+    queue.splice(to, 0, song)
+    if (from === index) index = to
+    else if (from < index && to >= index) index--
+    else if (from > index && to <= index) index++
+    showQueue(true)
+  })
+  if (keepScroll) modal.scrollTop = top
+  else list.querySelector('.active')?.scrollIntoView({ block: 'center' })
 }
 function sync() {
   for (const button of $$('[data-a="toggle"]')) {

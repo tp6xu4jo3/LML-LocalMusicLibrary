@@ -587,6 +587,108 @@ partial class Player
             return true;
         }
     }
+    // Files picked on this computer. Tags name the song when present; a file whose audio is already
+    // in the library is skipped; one bad file is reported and the rest of the batch still goes in.
+    string ImportFiles(string[] files)
+    {
+        int added = 0, skipped = 0;
+        var failed = new List<string>();
+        foreach (var f in files)
+        {
+            try
+            {
+                if (!IsAudio(f))
+                    throw new Exception("不支援此格式");
+                if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) != 0)
+                    throw new Exception("不支援連結檔");
+                string hash = StreamHash(f);
+                var tags = ProbeTags(f);
+                double seconds = Duration(f);
+                if (seconds <= 0)
+                    throw new Exception("無法讀取音檔長度");
+                Func<string, string> tag = key => {
+                    string value;
+                    return tags.TryGetValue(key, out value) && !String.IsNullOrWhiteSpace(value) ? value.Trim() : null;
+                };
+                lock (dbLock)
+                {
+                    var db = ReadDb();
+                    if (db.tracks.Any(x => x.hash == hash || x.sourceHash == hash))
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    string title = tag("title") ?? Path.GetFileNameWithoutExtension(f).Trim();
+                    string artist = tag("artist") ?? tag("album_artist") ?? "本機音樂";
+                    var t = new Track { id = NewId(), title = title, name = title, artist = artist, hash = hash,
+                                        sourceHash = hash, seconds = seconds };
+                    t.file = Clean(title) + " [" + t.id.Substring(0, 8) + "]" + Path.GetExtension(f).ToLowerInvariant();
+                    string album = tag("album");
+                    if (album != null)
+                    {
+                        var a = db.albums.Find(x => x.title == album && x.artist == artist);
+                        if (a == null)
+                        {
+                            a = new Album { id = NewId(), title = album, artist = artist };
+                            db.albums.Add(a);
+                        }
+                        a.entries.Add(new Entry { trackId = t.id,
+                                                  number = a.entries.Select(e => e.number).DefaultIfEmpty(0).Max() + 1 });
+                    }
+                    else
+                        db.singles.Add(t.id);
+                    db.tracks.Add(t);
+                    string stored = Audio(t.file);
+                    File.Copy(f, stored);
+                    try
+                    {
+                        WriteDb(db);
+                    }
+                    catch
+                    {
+                        File.Delete(stored);
+                        throw;
+                    }
+                    added++;
+                }
+            }
+            catch (Exception ex)
+            {
+                failed.Add(Path.GetFileName(f) + "（" + ex.Message + "）");
+            }
+        }
+        string note = "已匯入 " + added + " 首";
+        if (skipped > 0)
+            note += "，" + skipped + " 首已在音樂庫";
+        if (failed.Count > 0)
+            note += "，" + failed.Count + " 個檔案無法匯入：" + String.Join("、", failed.Take(3)) + (failed.Count > 3 ? "…" : "");
+        return note;
+    }
+    // Container and stream tags, keys lower-cased: FLAC and Ogg keep them upper-case per stream.
+    static Dictionary<string, string> ProbeTags(string f)
+    {
+        var tags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        using (var p = Process.Start(Tool("ffprobe", "-v quiet -protocol_whitelist file -show_entries format_tags:stream_tags -of json " + Q(f))))
+        {
+            string text = p.StandardOutput.ReadToEnd();
+            p.WaitForExit();
+            var root = Json.Deserialize<Dictionary<string, object>>(String.IsNullOrWhiteSpace(text) ? "{}" : text);
+            Action<object> take = holder => {
+                var owner = holder as Dictionary<string, object>;
+                object raw;
+                if (owner == null || !owner.TryGetValue("tags", out raw)) return;
+                var found = raw as Dictionary<string, object>;
+                if (found == null) return;
+                foreach (var pair in found)
+                    if (!tags.ContainsKey(pair.Key) && pair.Value is string) tags[pair.Key] = (string)pair.Value;
+            };
+            object format, streams;
+            if (root.TryGetValue("format", out format)) take(format);
+            if (root.TryGetValue("streams", out streams) && streams is System.Collections.IEnumerable)
+                foreach (var s in (System.Collections.IEnumerable)streams) take(s);
+        }
+        return tags;
+    }
     Result Import(string stage, string kind, string folder, string target, string fmt, string[] info,
                   string albumArtist = "")
     {

@@ -399,14 +399,20 @@ partial class Player : Form
             Post(new { lyricKey = m["key"], lyricText = ReadLyric(m["key"]) });
             break;
         case "lyrics":
+        {
+            // Lyrics found automatically never replace lyrics the song already has.
+            bool automatic = m.ContainsKey("onlyEmpty") && String.Equals(m["onlyEmpty"], "true", StringComparison.OrdinalIgnoreCase);
             lock (dbLock) {
                 var library = ReadDb();
-                library.tracks.Single(t=>t.id==m["id"]).lyrics=m["value"];
+                var song = library.tracks.Single(t=>t.id==m["id"]);
+                if (automatic && !String.IsNullOrEmpty(song.lyrics)) break;
+                song.lyrics=m["value"];
                 WriteDb(library);
                 Post(new { revision = library.modified });
             }
-            Post(new {notice="歌詞已儲存"});
+            if (!automatic) Post(new {notice="歌詞已儲存"});
             break;
+        }
         case "sync":
             if (!busy) await StartSync(m);
             else Post(new {syncEnd="請等待下載完成"});
@@ -477,7 +483,8 @@ partial class Player : Form
             if (m["type"] == "artist" && m["id"] != m["key"])
                 Post(new { renamedArtist = m["id"], newName = m["key"] });
             await RefreshLibrary();
-            Post(new { notice = "已更新資料" });
+            if (!m.ContainsKey("quiet"))
+                Post(new { notice = "已更新資料" });
             break;
         case "deleteSource":
             if (busy)
@@ -549,6 +556,50 @@ partial class Player : Form
             Post(new { notice = m["mode"] == "album" ? "已刪除專輯，所有音源均已保留"
                                                      : "已刪除專輯及音源" });
             break;
+        case "importFiles":
+        {
+            if (busy)
+            {
+                Post(new { error = "請先等候下載或匯入完成" });
+                break;
+            }
+            string[] picked;
+            using (var dialog = new OpenFileDialog { Multiselect = true, Title = "選擇要匯入的音檔",
+                Filter = "音訊檔|*.mp3;*.m4a;*.aac;*.flac;*.wav;*.ogg;*.opus;*.webm|所有檔案|*.*" })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                    break;
+                picked = dialog.FileNames;
+            }
+            busy = true;
+            try
+            {
+                if (MissingTools("ffmpeg", "ffprobe").Length != 0)
+                {
+                    if (MessageBox.Show(this, "首次使用需從 GitHub 下載 yt-dlp、Deno、FFmpeg 元件（約 275 MB）。繼續？", "LML",
+                                        MessageBoxButtons.YesNo) != DialogResult.Yes)
+                    {
+                        Post(new { error = "已取消安裝元件" });
+                        break;
+                    }
+                    Post(new { notice = "正在下載與驗證元件…" });
+                    await Task.Run(() => InstallTools());
+                }
+                Post(new { notice = "正在匯入 " + picked.Length + " 個檔案…" });
+                string note = await Task.Run(() => ImportFiles(picked));
+                await RefreshLibrary();
+                Post(new { notice = note });
+            }
+            catch (Exception ex)
+            {
+                Post(new { error = ex.Message });
+            }
+            finally
+            {
+                busy = false;
+            }
+            break;
+        }
         case "download":
             if (busy)
                 return;

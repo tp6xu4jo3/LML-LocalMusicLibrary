@@ -92,7 +92,7 @@ function action(a, i, anchor) {
       break
     }
     case 'remix':
-      mix = shuffledCopy(songs).slice(0, 10)
+      mix = randomSelection()
       render()
       break
     case 'prev':
@@ -120,8 +120,7 @@ function action(a, i, anchor) {
       toast(shuffled ? '隨機播放' : '依序播放')
       break
     case 'queue':
-      dialog('播放佇列', rows(queue, false, 'jump'))
-      modal.querySelector('.active')?.scrollIntoView({ block: 'center' })
+      showQueue()
       break
     case 'jump':
       index = i
@@ -148,20 +147,25 @@ function action(a, i, anchor) {
     case 'playlistUpload':
       pickCover(playlistDraft)
       break
+    case 'songArt':
+      // A song's own cover file becomes the playlist's cover.
+      playlistDraft = { cover: anchor.dataset.v, preview: null }
+      artAlbum = ''
+      markPlaylistCover(anchor)
+      updateListUpload(true)
+      break
     case 'albumArt':
       playlistDraft = {}
       updateListUpload()
       artAlbum = albums[i].id
-      $$('.pick img').forEach((el) =>
-        el.classList.toggle('active', el.dataset.a === 'albumArt' && +el.dataset.v === i),
-      )
+      markPlaylistCover(anchor)
       break
     case 'art':
       playlistDraft = {}
       updateListUpload()
       artAlbum = ''
       art = i
-      $$('.pick img').forEach((el, j) => el.classList.toggle('active', j === i))
+      markPlaylistCover(anchor)
       break
     case 'save': {
       const title = $('#name').value.trim()
@@ -274,6 +278,9 @@ function action(a, i, anchor) {
       modal.close()
       render()
       break
+    case 'playNext':
+      playNext(songs[i])
+      break
     case 'editSong':
       editMetadata('tracks',[songs[i].file],songArt(songs[i]))
       break
@@ -362,7 +369,9 @@ function action(a, i, anchor) {
       syncPhone('update')
       break
     case 'download':
-      downloads()
+      // Same choices as the phones: download from YouTube Music, or add files from this computer.
+      if (anchor) actionPopup(anchor, [['YouTube Music 下載', downloads], ['從檔案匯入', () => send('importFiles')]])
+      else downloads()
       break
     case 'fetch':
       submitDownload()
@@ -379,6 +388,7 @@ function songMenu(i, anchor, jump = true) {
     song.title,
     [
       ['add', '加入播放清單', i],
+      ['playNext', '插入下一首播放', i],
       ['editSong', '編輯', i],
       jump && artists.some(x=>x.name===song.artist) && ['songArtist','跳轉到藝人',i],
       jump && albums.some(x=>x.entries.some(e=>e.trackId===song.file)) && ['songAlbum','跳轉到專輯',i],

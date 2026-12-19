@@ -10,7 +10,8 @@ let foreground = false,
   raf = 0,
   visibleCanvas = null,
   analyzing = false,
-  lastSample = 0
+  lastSample = 0,
+  easing = false
 function samples() {
   const frame = LML.frame()
   if (!frame) {
@@ -65,7 +66,11 @@ function songFrame(c, w, h, dt) {
     : {x:scene.offsetLeft + scene.offsetWidth*.5, y:scene.offsetTop + scene.offsetHeight*.48,
        size:Math.min(scene.offsetWidth*.49, scene.offsetHeight*.85), stretch:1}
   const frame = c.frame ||= target
-  for (const k in target) frame[k] += (target[k] - frame[k]) * (1 - Math.exp(-dt/105))
+  easing = false
+  for (const k in target) {
+    frame[k] += (target[k] - frame[k]) * (1 - Math.exp(-dt/105))
+    if (Math.abs(target[k] - frame[k]) > (k === 'stretch' ? 0.002 : 0.5)) easing = true
+  }
   return frame
 }
 function paint(ms) {
@@ -76,7 +81,8 @@ function paint(ms) {
     lastSample = ms
     if (samples()) detectDrums(ms)
   }
-  if (ms - lastFrame < (audio.paused ? 42 : 22)) return
+  // Full frame rate while the art is zooming in or out of immersion, so the move stays smooth.
+  if (!easing && ms - lastFrame < (audio.paused ? 42 : 22)) return
   const dt = Math.min(80, ms - lastFrame)
   lastFrame = ms
   spectrum(dt, ms)
@@ -84,17 +90,35 @@ function paint(ms) {
   const c = visibleCanvas,
     w = c.clientWidth,
     h = c.clientHeight,
-    g = c.getContext('2d'),
-    d = Math.min(devicePixelRatio, 3, Math.sqrt(4200000 / (w * h)))
+    g = c.getContext('2d')
   if (!w || !h) return
-  if (c.width !== Math.floor(w * d) || c.height !== Math.floor(h * d)) {
-    c.width = w * d
-    c.height = h * d
+  // Entering immersion hides the system bars, which resizes the page on every frame of their
+  // animation. The bitmap is sized for the whole screen, so that never needs a new one; it is
+  // drawn scaled to fit, and only a rotation (once the size holds still) reallocates it.
+  const long = Math.max(screen.width, screen.height), short = Math.min(screen.width, screen.height)
+  const sw = Math.max(w, w > h ? long : short), sh = Math.max(h, w > h ? short : long),
+    d = Math.min(devicePixelRatio, 3, Math.sqrt(4200000 / (sw * sh)))
+  const size = Math.floor(sw * d) + 'x' + Math.floor(sh * d)
+  if (c.lmlSize !== size) {
+    if (c.lmlWanted !== size) {
+      c.lmlWanted = size
+      c.lmlWantedAt = ms
+    }
+    if (!c.lmlSize || ms - c.lmlWantedAt > 180) {
+      c.width = Math.floor(sw * d)
+      c.height = Math.floor(sh * d)
+      c.lmlSize = size
+    }
   }
-  g.setTransform(d, 0, 0, d, 0, 0)
+  g.setTransform(c.width / w, 0, 0, c.height / h, 0, 0)
   g.clearRect(0, 0, w, h)
   if (c.closest('.hero')) drawLibraryWave(g, w, h, dt, ms)
   else drawImmersion(g, w, h, false, ms, songFrame(c,w,h,dt))
+}
+// Start drawing at full rate right away when the stage changes layout (immersion on or off).
+function easeMotion() {
+  easing = true
+  motion()
 }
 function focusMotion(on) {
   foreground = on

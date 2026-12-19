@@ -56,9 +56,7 @@ partial class Player
             string info;
             int code = Connect(out handle, out info, probe);
             if (code != 0)
-                throw new IOException(
-                    "請只連接一台 支援 MTP 的 Android 手機，解鎖後選擇 USB「傳輸檔案」並允許存取。 (" +
-                    code.ToString("X8") + ")");
+                throw new IOException(ConnectError(code));
             try
             {
                 var lines = info.Split('\n');
@@ -74,6 +72,22 @@ partial class Player
             {
                 Dispose();
                 throw;
+            }
+        }
+        // The codes LmlUsb.dll returns for the reasons a user can act on.
+        static string ConnectError(int code)
+        {
+            switch ((uint)code)
+            {
+                case 0x80040201: return "找不到手機。請用 USB 連接 Android 手機，解鎖後選擇「傳輸檔案」。";
+                case 0x80040202: return "偵測到多台手機，請只連接一台。";
+                case 0x80040203:
+                    return "手機有多個內部儲存空間都含有 Music/LML，無法判斷要同步哪一個。請保留主要空間的 Music/LML，刪除其他的（例如雙開通訊軟體的空間）。";
+                case 0x80040204: return "手機的 Music/LML 資料夾有衝突（同名檔案或重複的資料夾），請在手機上整理後再同步。";
+                case 0x80070005: return "無法讀取手機儲存空間。請解鎖手機，USB 選擇「傳輸檔案」並允許存取。";
+                default:
+                    return "請只連接一台 支援 MTP 的 Android 手機，解鎖後選擇 USB「傳輸檔案」並允許存取。 (" +
+                           code.ToString("X8") + ")";
             }
         }
         public override void Dispose()

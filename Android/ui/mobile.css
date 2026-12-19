@@ -283,6 +283,9 @@ footer button svg {
   right: var(--pad);
   z-index: 1;
 }
+#stage > .round.stageMore {
+  right: calc(var(--pad) + 50px);
+}
 #stage > div {
   position: relative;
   left: auto;
@@ -430,6 +433,9 @@ dialog .heading h2 {
   #stage > .round {
     top: 4px;
     right: 6px;
+  }
+  #stage > .round.stageMore {
+    right: 56px;
   }
   #stage h2 {
     font-size: 18px;
@@ -589,6 +595,9 @@ button:disabled {
   max-height: 57vh;
   overflow: auto;
   overscroll-behavior: contain;
+  /* The same slim, frameless bar as the other scrolling lists. */
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff30 transparent;
 }
 dialog .queueRows .row {
   gap: 9px;
@@ -744,6 +753,10 @@ main img {
   background: #04060ba8;
   z-index: 2;
   pointer-events: none;
+  animation: lyricDimIn 0.26s cubic-bezier(0.2, 0.75, 0.3, 1);
+}
+@keyframes lyricDimIn {
+  from { opacity: 0; }
 }
 #stage.sing .verses {
   background: transparent;
@@ -759,8 +772,14 @@ main img {
 #stage.verseFull .verses {
   z-index: 6;
 }
-#stage.sing .meta {
+#stage.sing:not(.leaving) .meta {
   visibility: hidden;
+}
+#stage.sing.leaving::after {
+  animation: lyricDimOut 0.26s cubic-bezier(0.2, 0.75, 0.3, 1) forwards;
+}
+@keyframes lyricDimOut {
+  to { opacity: 0; }
 }
 @media (orientation: landscape) {
   #stage.sing:not(.verseFull, .immersed) .verses {
@@ -776,6 +795,22 @@ main img {
 }
 .lineEditor .pill {
   padding: 7px 12px;
+}
+.lineEditor nav {
+  flex-wrap: nowrap;
+  padding-inline: 8px;
+}
+.lineEditor .lyricTools {
+  gap: 2px;
+  padding: 2px 4px;
+  min-width: 0;
+}
+.lineEditor .lyricTools .nudge button {
+  padding: 0 6px;
+}
+.lineEditor .lyricTools > button:not(:has(svg)) {
+  padding: 0 5px;
+  white-space: nowrap;
 }
 
 .versionBadge {
@@ -815,4 +850,15 @@ body button.pill:active {
   .lineEditor nav {max-height:34dvh;overflow:auto;flex-shrink:0}
   .lineEditor aside {flex-wrap:wrap}
   .lineEditor aside input[type=range] {min-width:80px}
+}
+
+dialog { --dlg-pad: 20px; }
+.headingTools .allPill { height: 39px; }
+/* Home playlists: a box three cards tall (72px cards, 8px gaps) that scrolls on its own;
+   at either end the page carries on scrolling. */
+.homeLists {
+  max-height: calc(3 * 72px + 2 * 8px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff30 transparent;
 }

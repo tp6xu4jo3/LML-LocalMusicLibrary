@@ -155,7 +155,7 @@ public class Playback extends Service {
         if (repeat == 2) {
           p.seekTo(0);
           play();
-        } else if (index + 1 == queue.size() && repeat == 0) {
+        } else if (index + 1 == queue.size() && repeat == 0 && !order.extend(lib.view.tracks.keySet(), id())) {
           pause();
           seek(0);
         } else step(1);
@@ -180,6 +180,15 @@ public class Playback extends Service {
     if (queue.isEmpty()) return;
     shuffle = !shuffle;
     index = order.switchMode(id(), shuffle);
+  }
+
+  void playNext(String id) {
+    if (queue.isEmpty() || id.equals(id()) || !lib.view.tracks.containsKey(id)) return;
+    index = order.playNext(id, index);
+  }
+
+  void reorder(List<String> ids, int from, int to) {
+    if (!queue.isEmpty()) index = order.reorder(ids, from, to, index);
   }
 
   void jump(String target) {

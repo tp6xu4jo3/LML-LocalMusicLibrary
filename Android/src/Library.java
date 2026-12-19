@@ -32,11 +32,14 @@ final class Library {
   JSONObject root, db;
   String base, edit;
   int installed;
+  String versionName = "";
 
   Library(Context ctx, Uri tree) throws Exception {
     this.tree = tree;
     resolver = ctx.getContentResolver();
-    installed = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionCode;
+    android.content.pm.PackageInfo info = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+    installed = info.versionCode;
+    if (info.versionName != null) versionName = info.versionName;
     String id = DocumentsContract.getTreeDocumentId(tree);
     if (id.endsWith(":Music")) {
       list("", id);

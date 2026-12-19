@@ -57,6 +57,8 @@ function save(upload = null) {
     ...(upload ? { uploadId: upload.id, image: upload.preview.split(',')[1] } : {}),
   })
 }
+// Home "隨機選曲" and the songs that follow a finished queue come from the same pick.
+const randomSelection = () => shuffledCopy(songs).slice(0, 10)
 const shuffledCopy = (arr) => {
   const a = arr.slice()
   for (let i = a.length - 1; i > 0; i--) {
@@ -113,7 +115,7 @@ function library({ library: db, missing, importTools }) {
   artistCovers = db.artistCovers || {}
   buildArtists()
   if (prev) selected = (route === 'album' ? albums : lists).findIndex(a => a.id === prev)
-  mix = shuffledCopy(songs).slice(0, 10)
+  mix = randomSelection()
   if (current && !byId.has(current.file)) {
     audio.pause()
     current = null
@@ -161,6 +163,12 @@ function songArt(t) {
 }
 function albumChoices(l) {
   return albums.filter((a) => a.cover && a.tracks.some((t) => l.files.includes(t.file)))
+}
+// Songs in the list with art of their own (singles, or a song whose cover differs from its
+// album's), one per picture, so a playlist can use them as its cover too.
+function songCoverChoices(l) {
+  const seen = new Set(albumChoices(l).map((a) => a.cover))
+  return songs.filter((t) => t.cover && l.files.includes(t.file) && !seen.has(t.cover) && seen.add(t.cover))
 }
 function listArt(l) {
   return (
@@ -497,13 +505,13 @@ function render() {
       playControls() +
       btn('scan', 'refresh', '重新掃描音樂庫', 'round') +
       '</div></section>' +
-      heading('專輯', '<div class="headingTools">' + homePins.controls('albums') + '<button data-a="allAlbums">全部</button></div>') +
+      heading('專輯', '<div class="headingTools">' + homePins.controls('albums') + '<button class="allPill" data-a="allAlbums">全部</button></div>') +
       albumGrid(homePins.order('albums', albums, x => x.id), true) +
       '<div class="artistBand">' +
-      heading('藝人', '<div class="headingTools">' + homePins.controls('artists') + '<button data-a="allArtists">全部</button></div>') +
+      heading('藝人', '<div class="headingTools">' + homePins.controls('artists') + '<button class="allPill" data-a="allArtists">全部</button></div>') +
       artistStrip(homePins.order('artists',artists,x=>x.name),true) +
       '</div><div class="split"><div>' +
-      heading('播放清單', '<div class="headingTools">' + homePins.controls('playlists') + btn('create','plus','建立播放清單','round') + '<button data-a="allLists">全部</button></div>') +
+      heading('播放清單', '<div class="headingTools">' + homePins.controls('playlists') + btn('create','plus','建立播放清單','round') + '<button class="allPill" data-a="allLists">全部</button></div>') +
       '<section class="homeLists">' +
       homePins.order('playlists',lists,x=>x.id).map(x => homePins.mark('playlists',x.id,listCard(x,lists.indexOf(x)))).join('') +
       '</section></div><div>' +
@@ -518,12 +526,15 @@ function render() {
   } else if (route === 'allAlbums' || route === 'allArtists') {
     const records = route === 'allAlbums'
     shown = []
-    page.innerHTML = back() + '<br><br>' + heading(records ? '全部專輯' : '全部藝人') +
-      '<section class="catalog">' + (records ? albumGrid(albums) : artistStrip()) + '</section>'
+    // Pinned cards come first here too, with the same pin button as the home page.
+    const kind = records ? 'albums' : 'artists'
+    page.innerHTML = back() + '<br><br>' + heading(records ? '全部專輯' : '全部藝人', '<div class="headingTools">' + homePins.controls(kind) + '</div>') +
+      '<section class="catalog">' + (records ? albumGrid(homePins.order('albums', albums, x => x.id), true)
+        : artistStrip(homePins.order('artists', artists, x => x.name), true)) + '</section>'
   } else if (route === 'allLists') {
     shown = []
-    page.innerHTML = back() + '<br><br>' + heading('全部播放清單',btn('create','plus','建立播放清單','round')) +
-      '<section class="sortLists">' + lists.map((x,i)=>listCard(x,i)).join('') + '</section>'
+    page.innerHTML = back() + '<br><br>' + heading('全部播放清單','<div class="headingTools">' + homePins.controls('playlists') + btn('create','plus','建立播放清單','round') + '</div>') +
+      '<section class="sortLists">' + homePins.order('playlists',lists,x=>x.id).map(x => homePins.mark('playlists',x.id,listCard(x,lists.indexOf(x)))).join('') + '</section>'
   } else if (route === 'allSongs') {
     shown = songs.slice().reverse()
     page.innerHTML =

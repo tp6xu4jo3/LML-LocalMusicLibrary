@@ -11,13 +11,15 @@ function downloads() {
           (f) => '<option value="' + f + '">' + (f === 'best' ? '自動最佳' : f.toUpperCase()) + '</option>',
         )
         .join('') +
-      '</select><small id="path"></small></fieldset><p id="status"></p><progress id="downloadProgressBar" max="100" hidden></progress><button class="pill" data-a="fetch" ' +
+      '</select><small id="path"></small><label class="autoLyrics"><input type="checkbox" id="autoLyrics"' + (autoLyricsOn() ? ' checked' : '') +
+      '>下載完成後自動找歌詞（LRCLIB）</label></fieldset><p id="status"></p><progress id="downloadProgressBar" max="100" hidden></progress><button class="pill" data-a="fetch" ' +
       (busy ? 'disabled' : '') +
       '>' +
       icon('download') +
       '開始下載</button>',
   )
   $('#status').textContent = downloadState
+  $('#autoLyrics').onchange = (e) => localStorage.setItem('autoLyrics', e.target.checked ? 'on' : 'off')
   if (busy) {
     $('#downloadProgressBar').hidden = false
     $('dialog fieldset').hidden = true

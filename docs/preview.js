@@ -62,9 +62,17 @@ window.previewHost = (() => {
           db.playlists.find((x) => x.id === m.uploadId).cover = m.uploadId
         }
         break
-      case 'lyrics':
-        db.tracks.find((t) => t.id === m.id).lyrics = m.value
+      case 'lyrics': {
+        const song = db.tracks.find((t) => t.id === m.id)
+        if (m.onlyEmpty) {
+          if (!song.lyrics) song.lyrics = m.value
+          return
+        }
+        song.lyrics = m.value
         return emit({ notice: '歌詞暫存於此分頁' })
+      }
+      case 'importFiles':
+        return emit({ notice: '網頁預覽無法匯入本機檔案，請使用 Windows、Android 或 iPhone 版' })
       case 'sync':
         if (m.mode !== 'scan') return emit({ syncEnd: '預覽完成，沒有傳送檔案。' })
         return emit({

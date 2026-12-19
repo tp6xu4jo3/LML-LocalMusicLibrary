@@ -42,7 +42,51 @@ final class Imports {
     return UUID.randomUUID().toString().replace("-", "");
   }
 
+  int imported, duplicates;
+  final List<String> failed = new ArrayList<>();
+
+  // Files the user picked: one bad file is reported and the rest of the batch still goes in.
+  String runFiles(List<Uri> files) throws Exception {
+    JSONObject options = new JSONObject().put("picked", true);
+    for (Uri uri : files) {
+      try {
+        run(options, Collections.singletonList(uri));
+      } catch (Exception e) {
+        failed.add(displayName(uri) + "（" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()) + "）");
+      }
+    }
+    String note = "已匯入 " + imported + " 首";
+    if (duplicates > 0) note += "，" + duplicates + " 首已在音樂庫";
+    if (!failed.isEmpty()) note += "，" + failed.size() + " 個檔案無法匯入：" + String.join("、", failed.subList(0, Math.min(3, failed.size()))) + (failed.size() > 3 ? "…" : "");
+    return note;
+  }
+
+  String displayName(Uri uri) {
+    try (android.database.Cursor c = lib.resolver.query(uri, new String[] { android.provider.OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+      if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
+    } catch (Exception ignored) {}
+    String last = uri.getLastPathSegment();
+    return last == null ? "檔案" : last.replaceFirst("^.*/", "");
+  }
+
+  // An album tag puts the song in the album of that name and artist, made if it is missing.
+  void tagAlbum(String id, String title, String artist) throws Exception {
+    JSONArray albums = lib.db.getJSONArray("albums");
+    JSONObject album = null;
+    for (int i = 0; i < albums.length() && album == null; i++) {
+      JSONObject a = albums.getJSONObject(i);
+      if (title.equals(a.optString("title")) && artist.equals(a.optString("artist"))) album = a;
+    }
+    if (album == null) {
+      album = new JSONObject().put("id", uid()).put("title", title).put("artist", artist).put("year", 0).put("entries", new JSONArray());
+      albums.put(album);
+    }
+    JSONArray entries = album.getJSONArray("entries");
+    entries.put(new JSONObject().put("number", entries.length() + 1).put("trackId", id));
+  }
+
   void run(JSONObject options, List<Uri> local) throws Exception {
+    boolean picked = options.optBoolean("picked");
     boolean demo = options.optBoolean("demo");
     JSONArray songs = null;
     if (demo) {
@@ -86,20 +130,29 @@ final class Imports {
         String hash = hex(digest.digest());
         if (demo && !hash.equals(sample.getString("sha256"))) throw new IOException("下載驗證失敗");
         MediaMetadataRetriever media = new MediaMetadataRetriever();
-        String title, ext, mime, performer;
+        String title, ext, mime, performer, tagAlbum = "";
         double seconds;
         try {
           media.setDataSource(temp.getPath());
           mime = media.extractMetadata(12);
           if (
             !"yes".equals(media.extractMetadata(16)) || "yes".equals(media.extractMetadata(17))
-          ) throw new IOException("請提供音檔直連");
-          seconds = Long.parseLong(media.extractMetadata(9)) / 1000.0;
+          ) throw new IOException(picked ? "不是音訊檔" : "請提供音檔直連");
+          String length = media.extractMetadata(9);
+          if (length == null) throw new IOException("無法讀取音檔長度");
+          seconds = Long.parseLong(length) / 1000.0;
           title = demo ? sample.getString("title") : media.extractMetadata(7);
           performer = artist.isEmpty() ? media.extractMetadata(2) : artist;
-          if (title == null || title.isEmpty()) title = uri
-            .getLastPathSegment()
+          if (picked) {
+            String albumArtist = media.extractMetadata(13), albumTag = media.extractMetadata(1);
+            if ((performer == null || performer.trim().isEmpty()) && albumArtist != null) performer = albumArtist;
+            if (albumTag != null) tagAlbum = albumTag.trim();
+          }
+          if (title == null || title.trim().isEmpty()) title = (picked ? displayName(uri) : uri
+            .getLastPathSegment())
             .replaceFirst("\\.[^.]*$", "");
+          title = title.trim();
+          if (performer != null) performer = performer.trim();
           if (performer == null || performer.isEmpty()) performer = "本機音樂";
           if (demo) ext = "opus";
           else switch (mime) {
@@ -158,8 +211,10 @@ final class Imports {
             .put("sourceHash", key)
             .put("videos", new JSONArray());
           lib.addTrack(t, path);
-          if (album.isEmpty()) lib.db.getJSONArray("singles").put(id);
-        }
+          if (picked && !tagAlbum.isEmpty()) tagAlbum(id, tagAlbum, performer);
+          else if (album.isEmpty()) lib.db.getJSONArray("singles").put(id);
+          imported++;
+        } else duplicates++;
         if (added.add(id)) entries.put(
           new JSONObject().put("number", entries.length() + 1).put("trackId", id)
         );

@@ -1,6 +1,7 @@
 'use strict'
 host.addEventListener('message', onHostMessage)
-let phoneRunning = false
+let phoneRunning = false,
+  lyricsAfterRefresh = null
 function syncPhone(mode, params = {}) {
   if (busy || phoneRunning) return
   phoneRunning = true
@@ -57,6 +58,12 @@ function onHostMessage({ data: d }) {
   }
   if (d.coverSaved) return toast('封面已更新')
   if (d.done) {
+    // New songs: tidy their video titles first, then look up lyrics once that save is back.
+    const fresh = (d.results || []).filter((r) => !r.reused).map((r) => r.id)
+    if (fresh.length) setTimeout(() => {
+      if (tidyDownloads(fresh)) lyricsAfterRefresh = fresh
+      else autoLyrics(fresh)
+    }, 0)
     const result = d.results?.[0]
     if (result) {
       if (d.kind === 'Playlists')
@@ -87,7 +94,18 @@ function onHostMessage({ data: d }) {
   if (d.library) {
     if (modal.open && modal.querySelector('[data-a=erase],[data-a=confirmAlbum],#confirmArtist'))
       modal.close()
-    return library(d)
+    library(d)
+    if (lyricsAfterRefresh) {
+      const ids = lyricsAfterRefresh
+      lyricsAfterRefresh = null
+      setTimeout(() => autoLyrics(ids), 0)
+    }
+    return
+  }
+  if (d.error && lyricsAfterRefresh) {
+    const ids = lyricsAfterRefresh
+    lyricsAfterRefresh = null
+    setTimeout(() => autoLyrics(ids), 0)
   }
   if (d.error) {
     phoneRunning = false

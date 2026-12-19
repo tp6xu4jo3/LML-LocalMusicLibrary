@@ -38,7 +38,7 @@ public class Home extends Activity {
     saving = true;
     generation++;
     io.execute(() -> {
-      boolean youtube = request.has("link");
+      boolean youtube = request.has("link"), picked = request.optBoolean("picked");
       Downloader downloader = youtube ? new Downloader(this, target, request) : null;
       String result = "已加入音樂庫";
       try {
@@ -47,8 +47,10 @@ public class Home extends Activity {
           result = "下載完成，共 " + downloader.count + " 首";
         } else {
           if (request.optBoolean("demo")) runOnUiThread(() -> js("demoProgress(0)"));
-          new Imports(this, target).run(request, files);
-          target.save();
+          Imports imports = new Imports(this, target);
+          if (picked) result = imports.runFiles(files);
+          else imports.run(request, files);
+          if (!picked || imports.imported > 0) target.save();
         }
       } catch (Exception failure) {
         result = (youtube ? "下載失敗 · " + downloader.stage + " · " : "匯入未完成 · ") +
@@ -142,7 +144,7 @@ public class Home extends Activity {
             if (
               u.toString().startsWith(BASE) &&
               path.matches(
-                "/(mark[.]png|index[.]html|desktop[.]css|mobile[.]css|shared[.]js|download[.]js|lyrics[.]js|motion[.]js|mobile[.]js)"
+                "/(mark[.]png|index[.]html|desktop[.]css|mobile[.]css|variants[.]js|shared[.]js|download[.]js|lyrics[.]js|motion[.]js|mobile[.]js)"
               )
             ) return new WebResourceResponse(
               path.endsWith("png")
@@ -379,7 +381,7 @@ public class Home extends Activity {
   void render() {
     displayed = true;
     int latest = library.latestUpdate();
-    js("receive(" + library.db.toString() + "," + library.installed + "," + latest + ")");
+    js("receive(" + library.db.toString() + "," + library.installed + "," + latest + "," + JSONObject.quote(library.versionName) + ")");
   }
 
   interface Change {
@@ -439,6 +441,18 @@ public class Home extends Activity {
       return;
     }
     if (result != RESULT_OK || data == null) return;
+    if (req == 4) {
+      List<Uri> picked = new ArrayList<>();
+      if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) picked.add(data.getClipData().getItemAt(i).getUri());
+      else if (data.getData() != null) picked.add(data.getData());
+      if (picked.isEmpty()) return;
+      if (saving) { message("請等候目前的下載或匯入完成"); return; }
+      message("正在匯入 " + picked.size() + " 個檔案…");
+      try {
+        download(new JSONObject().put("picked", true), picked);
+      } catch (Exception ignored) {}
+      return;
+    }
     Uri u = data.getData();
     if (req == 3) {
       String value = pendingLyricsExport;
@@ -510,7 +524,7 @@ public class Home extends Activity {
         try {
           if (!isDestroyed()) {
             if (
-              saving && !action.matches("focus|rotation|play|toggle|queue|prev|next|shuffle|repeat|jump|seek")
+              saving && !action.matches("focus|rotation|play|toggle|queue|prev|next|shuffle|repeat|jump|seek|playNext|reorder|lrclib")
             ) message("正在處理曲庫，請稍候");
             else command(action, new JSONObject(data));
           }
@@ -521,7 +535,50 @@ public class Home extends Activity {
     }
   }
 
+  // The page cannot reach the network (setBlockNetworkLoads), so LRCLIB lookups go through
+  // here: only its get and search endpoints, answered to lrclibDone(request, status, body).
+  void lrclib(JSONObject data) {
+    String request = data.optString("request"), path = data.optString("path");
+    JSONObject params = data.optJSONObject("params");
+    new Thread(() -> {
+      int status = 0;
+      String body = "";
+      try {
+        if (!path.equals("get") && !path.equals("search")) throw new IOException("bad path");
+        Uri.Builder url = Uri.parse("https://lrclib.net/api/" + path).buildUpon();
+        if (params != null) for (Iterator<String> it = params.keys(); it.hasNext();) {
+          String name = it.next();
+          url.appendQueryParameter(name, params.optString(name));
+        }
+        javax.net.ssl.HttpsURLConnection con = (javax.net.ssl.HttpsURLConnection) new java.net.URL(url.build().toString()).openConnection();
+        con.setConnectTimeout(15000);
+        con.setReadTimeout(20000);
+        con.setRequestProperty("User-Agent", "LML Local Music Library");
+        status = con.getResponseCode();
+        if (status == 200) try (InputStream in = con.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+          byte[] buf = new byte[16384];
+          int n;
+          while ((n = in.read(buf)) != -1) {
+            if (out.size() + n > 4000000) throw new IOException("too large");
+            out.write(buf, 0, n);
+          }
+          body = out.toString("UTF-8");
+        }
+        con.disconnect();
+      } catch (Exception e) {
+        status = 0;
+        body = "";
+      }
+      final String reply = "lrclibDone(" + JSONObject.quote(request) + "," + status + "," + JSONObject.quote(body) + ")";
+      runOnUiThread(() -> js(reply));
+    }).start();
+  }
+
   void command(String key, JSONObject data) throws Exception {
+    if (key.equals("lrclib")) {
+      lrclib(data);
+      return;
+    }
     if (key.equals("rotation")) {
       setRequestedOrientation(data.optBoolean("open") ? 10 : 1);
       return;
@@ -550,6 +607,10 @@ public class Home extends Activity {
       case "download":
         download(data, null);
         break;
+      case "import":
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+          .setType("audio/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 4);
+        break;
       case "exportLyrics":
         pendingLyricsExport = data.getString("value");
         startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -569,7 +630,12 @@ public class Home extends Activity {
         break;
       }
       case "lyrics":
-        change(() -> library.live(data.getString("id")).put("lyrics", data.getString("value")));
+        change(() -> {
+          JSONObject song = library.live(data.getString("id"));
+          // Lyrics found automatically never replace lyrics the song already has.
+          if (data.optBoolean("onlyEmpty") && !song.optString("lyrics").isEmpty()) return;
+          song.put("lyrics", data.getString("value"));
+        });
         break;
       case "play":
         ArrayList<String> ids = new ArrayList<>();
@@ -603,6 +669,17 @@ public class Home extends Activity {
         break;
       case "jump":
         if (p != null) p.jump(data.getString("id"));
+        break;
+      case "playNext":
+        if (p != null) p.playNext(data.getString("id"));
+        break;
+      case "reorder":
+        if (p != null) {
+          ArrayList<String> moved = new ArrayList<>();
+          JSONArray given = data.getJSONArray("ids");
+          for (int n = 0; n < given.length(); n++) moved.add(given.getString(n));
+          p.reorder(moved, data.optInt("from", -1), data.optInt("to", -1));
+        }
         break;
       case "preset":
         change(() -> preset(data));

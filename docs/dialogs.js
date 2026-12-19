@@ -16,52 +16,41 @@ function editor(edit = false, files = []) {
   playlistDraft = { cover: l?.cover || null, preview: l?.preview || null }
   const choices = albumChoices(l || { files })
   artAlbum = choices.find((a) => a.id === l?.coverAlbum)?.id || ''
-  const picks = Array.from(
-    { length: 6 },
-    (_, i) =>
-      '<img class="' +
-      (!playlistDraft.cover && !playlistDraft.preview && !artAlbum && art === i ? 'active' : '') +
-      '" data-a="art" data-v="' +
-      i +
-      '" src="' +
-      design(i) +
-      '">',
-  ).join('')
-  const covers = choices
-    .map(
-      (a) =>
-        '<img class="' +
-        (artAlbum === a.id ? 'active' : '') +
-        '" title="' +
-        esc(a.title) +
-        '" data-a="albumArt" data-v="' +
-        albums.indexOf(a) +
-        '" src="' +
-        a.image +
-        '">',
-    )
-    .join('')
+  // Laid out like the album and song editors: preview, name, covers, then upload | save.
+  const own = !playlistDraft.cover && !playlistDraft.preview
+  const pick = (action, v, image, on, title = '') =>
+    '<button data-a="' + action + '" data-v="' + v + '" aria-pressed="' + on + '"' +
+    (title ? ' title="' + esc(title) + '" aria-label="' + esc(title) + '"' : ' aria-label="原創封面 ' + (v + 1) + '"') +
+    '><img draggable="false" src="' + image + '"></button>'
+  const picks = Array.from({ length: 6 }, (_, i) => pick('art', i, design(i), own && !artAlbum && art === i)).join('')
+  const songCovers = songCoverChoices(l || { files })
+  const fromSong = songCovers.some((t) => t.cover === playlistDraft.cover)
+  const covers = choices.map((a) => pick('albumArt', albums.indexOf(a), a.image, own && artAlbum === a.id, a.title)).join('') +
+    songCovers.map((t) => pick('songArt', esc(t.cover), songArt(t), !playlistDraft.preview && playlistDraft.cover === t.cover, t.title)).join('')
   dialog(
     edit ? '編輯播放清單' : '建立播放清單',
-    '<input id="name" maxlength="55" placeholder="播放清單名稱" value="' +
-      esc(l?.title || '') +
-      '"><small>原創封面</small><div class="pick">' +
-      picks +
-      '</div>' +
-      (covers ? '<small>清單內的專輯</small><div class="pick">' + covers + '</div>' : '') +
-      '<button class="localImage" data-a="playlistUpload">' +
-      icon('download') +
-      '從本機上傳</button><button class="pill" data-a="save">儲存</button>',
+    '<section class="coverEditor playlistEditor"><img class="coverPreview" src="' + (l ? listArt(l) : design(art)) + '">' +
+      '<label>播放清單名稱<input id="name" maxlength="55" placeholder="播放清單名稱" value="' + esc(l?.title || '') + '"></label>' +
+      '<small>原創封面</small><div class="coverGrid">' + picks + '</div>' +
+      (covers ? '<small>清單內的專輯與單曲</small><div class="coverGrid">' + covers + '</div>' : '') +
+      '<div class="editorActions"><button class="localImage" data-a="playlistUpload">' + icon('download') +
+      '從本機上傳</button><button class="pill" data-a="save">儲存</button></div></section>',
   )
   $('#name').focus()
-  updateListUpload()
+  updateListUpload(fromSong)
 }
-function updateListUpload() {
+// Mark the chosen cover in the grids and show it in the preview.
+function markPlaylistCover(button) {
+  modal.querySelectorAll('.playlistEditor .coverGrid button').forEach((b) => b.setAttribute('aria-pressed', String(b === button)))
+  const image = button?.querySelector('img')?.src
+  if (image) modal.querySelector('.playlistEditor .coverPreview').src = image
+}
+function updateListUpload(fromSong = false) {
   const el = $('[data-a=playlistUpload]')
   if (!el) return
   const uri = playlistDraft.preview || (playlistDraft.cover ? src('Music/Covers/' + playlistDraft.cover) : '')
-  el.classList.toggle('active', !!uri)
-  el.innerHTML = (uri ? '<img src="' + uri + '">' : icon('download')) + '從本機上傳'
+  el.classList.toggle('active', !!uri && !fromSong)
+  if (uri) modal.querySelector('.playlistEditor .coverPreview').src = uri
 }
 function chooser() {
   const l = lists[selected]
@@ -93,7 +82,7 @@ function pickCover(draft) {
         draft.cover = null
         draft.preview = jpeg
         artAlbum = ''
-        modal.querySelectorAll('.pick img').forEach((el) => el.classList.remove('active'))
+        markPlaylistCover(null)
         updateListUpload()
     }
   })
