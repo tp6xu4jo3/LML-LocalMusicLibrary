@@ -869,13 +869,21 @@ document.onclick = (e) => {
       if (stage.classList.contains('immersed')) focusSong(false)
       go('home')
     }
+    // The badge is a button into the About page; it stays long enough to be tapped.
     document.querySelector('.versionBadge')?.remove()
-    if (!appVersion) return
-    const badge = document.createElement('small')
+    const badge = document.createElement('button')
+    badge.type = 'button'
     badge.className = 'versionBadge'
-    badge.textContent = appVersion
+    badge.dataset.a = 'about'
+    badge.innerHTML = '關於 <small>' + esc(appVersion || 'v' + releases[0][0]) + '</small>'
     document.body.append(badge)
-    setTimeout(() => badge.remove(), 1000)
+    setTimeout(() => badge.remove(), 2600)
+    return
+  }
+  if (b.dataset.a === 'about') {
+    b.remove()
+    show('關於 LML', aboutBody())
+    wireAbout(modal, appVersion || 'v' + releases[0][0], (url) => send('openLink', { url }))
     return
   }
   const { a, v } = b.dataset

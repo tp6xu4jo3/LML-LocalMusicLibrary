@@ -556,6 +556,16 @@ partial class Player : Form
             Post(new { notice = m["mode"] == "album" ? "已刪除專輯，所有音源均已保留"
                                                      : "已刪除專輯及音源" });
             break;
+        case "openLink":
+        {
+            // About page links: only https pages on the hosts it shows, opened in the browser.
+            Uri link;
+            if (Uri.TryCreate(m.ContainsKey("url") ? m["url"] : "", UriKind.Absolute, out link) &&
+                link.Scheme == Uri.UriSchemeHttps &&
+                new[] { "github.com", "ffmpeg.org", "lrclib.net" }.Contains(link.Host))
+                Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true });
+            break;
+        }
         case "importFiles":
         {
             if (busy)

@@ -345,6 +345,10 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
             case "jump":start(id)
             case "playNext":playNext(id)
             case "lrclib":lrclib(m)
+            case "openLink":
+                // About page links: only https pages on the hosts it shows, opened in Safari.
+                if let text=m["url"] as? String, let url=URL(string:text), url.scheme=="https",
+                   ["github.com","ffmpeg.org","lrclib.net"].contains(url.host ?? "") {UIApplication.shared.open(url)}
             case "reorder":
                 // Accept the page's dragged order only when it holds the same songs.
                 if let ids=m["ids"] as? [String], ids.sorted()==order.sorted() {order=ids}

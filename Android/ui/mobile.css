@@ -817,11 +817,32 @@ main img {
   position: fixed;
   top: 52px;
   left: var(--pad);
-  padding: 5px 14px;
-  border-radius: 12px;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 16px;
+  border-radius: 17px;
   background: #22272e;
-  color: var(--accent);
+  color: white;
+  font-size: 14px;
+  box-shadow: 0 6px 18px #0006;
   z-index: 90;
+  animation: badgeIn 0.18s ease-out;
+}
+.versionBadge small {
+  color: var(--accent);
+  font-size: 12px;
+}
+@keyframes badgeIn {
+  from { opacity: 0; transform: translateY(-4px); }
+}
+/* About page on phones: the dialog is full width, so the tabs and texts use it all. */
+dialog:has(.about) {
+  width: 100%;
+}
+.about .licence pre {
+  max-height: 52vh;
 }
 body button.white:hover,
 body button.pill:hover {
@@ -842,6 +863,7 @@ body button.pill:active {
 
 .catalog .albums {grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
 .catalog .artists {grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}
+.catalog .artists > .pinCard {width:84px}
 
 @media(max-width:380px){
   .headingTools { max-width:100%; flex-wrap:wrap; }

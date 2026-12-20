@@ -44,6 +44,15 @@ $ctx.ScaleTransform(3.33333,3.33333)
 Draw-Mark $ctx
 $front.Save("$PWD\Android\res\drawable\symbol.png",[Drawing.Imaging.ImageFormat]::Png)
 $ctx.Dispose();$front.Dispose()
+# iPhone icon: the desktop icon's black square and mark size, opaque, without corners (iOS rounds them).
+$phone=[Drawing.Bitmap]::new(1024,1024,[Drawing.Imaging.PixelFormat]::Format24bppRgb)
+$ctx=[Drawing.Graphics]::FromImage($phone)
+$ctx.SmoothingMode='AntiAlias'
+$ctx.Clear([Drawing.Color]::Black)
+$ctx.ScaleTransform(4,4)
+Draw-Mark $ctx
+$phone.Save("$PWD\iOS\icon.png",[Drawing.Imaging.ImageFormat]::Png)
+$ctx.Dispose();$phone.Dispose()
 $logo=[Drawing.Bitmap]::new(1080,480)
 $ctx=[Drawing.Graphics]::FromImage($logo)
 $ctx.SmoothingMode='AntiAlias'
@@ -99,5 +108,8 @@ if(Test-Path LML.exe){
  [IO.File]::Replace("$PWD\LML.new.exe","$PWD\LML.exe",[NullString]::Value)
 }else{Rename-Item LML.new.exe LML.exe}
 Copy-Item LML.app/src/LML.ico docs/favicon.ico -Force
+# The About page's licence tab comes from LICENSE, THIRD_PARTY_LICENSES.md and licenses/.
+& python -I "$PSScriptRoot/licenses.py"
+if($LASTEXITCODE){throw 'licenses.js generation failed'}
 & "$PSScriptRoot/preview.ps1"
 } finally { Pop-Location }

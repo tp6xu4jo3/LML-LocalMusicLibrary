@@ -1,0 +1,11 @@
+OpenCC (Open Chinese Convert)
+https://github.com/BYVoid/OpenCC
+License: Apache License 2.0 (full text: Apache-2.0.txt in this folder)
+
+What LML uses: the character dictionaries STCharacters.txt, TSCharacters.txt,
+JPVariants.txt and TWVariants.txt.
+
+Changes (Apache License 2.0, section 4): LML.app/src/variants.py converts these
+dictionaries into the character-pair tables in LML.app/ui/variants.js, used for
+search matching and Simplified-to-Traditional lyric conversion. Only the
+mappings are kept; OpenCC's program code is not included.

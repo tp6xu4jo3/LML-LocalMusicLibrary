@@ -1721,12 +1721,12 @@ dialog label:has(#autoPhone) + .actions {
     transform: none;
   }
 }
-dialog:has(.history) {
+dialog:has(.about) {
   width: min(590px, 90vw);
   max-height: min(78vh, 810px);
   padding-top: 20px;
 }
-dialog:has(.history) > .heading {
+dialog:has(.about) > .heading {
   top: -20px;
   margin: 0;
   background: #191b21;
@@ -1738,12 +1738,144 @@ dialog:has(.history) > .heading {
   letter-spacing: 0.4px;
   padding-bottom: 20px;
 }
-.history article {
+.history .release {
   padding: 20px 0 18px;
   border-top: 1px solid #ffffff16;
 }
-.history article:last-child {
+.history .release:last-child {
   padding-bottom: 0;
+}
+/* About page: version and licence tabs (history.js). */
+.aboutTabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 18px;
+  border-radius: 22px;
+  background: #ffffff0d;
+}
+.aboutTabs button {
+  flex: 1 1 0;
+  height: 36px;
+  border-radius: 18px;
+  color: #c3c6cf;
+  font-size: 14px;
+}
+.aboutTabs button[aria-selected='true'] {
+  background: #2a3038;
+  color: var(--accent);
+}
+.aboutHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 18px;
+}
+.aboutHead b {
+  display: block;
+  font-size: 17px;
+}
+.aboutHead small {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.aboutLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid #ffffff2a;
+  border-radius: 16px;
+  color: var(--accent);
+  font-size: 13px;
+}
+.aboutLink:hover {
+  border-color: var(--accent);
+}
+/* Release notes and licences open to full length; the dialog itself scrolls. */
+.about details {
+  max-height: none;
+  overflow: visible;
+  margin: 0;
+  padding-inline: 0;
+}
+.about details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.about details > summary::-webkit-details-marker {
+  display: none;
+}
+.history .release > summary h3::after,
+.licence > summary b::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 0 3px 10px;
+  border: solid #adb1be;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  transition: transform 0.18s;
+}
+.history .release[open] > summary h3::after,
+.licence[open] > summary b::after {
+  transform: translateY(3px) rotate(-135deg);
+}
+.licence {
+  padding: 14px 0;
+  border-top: 1px solid #ffffff16;
+}
+.licence > summary b {
+  display: block;
+  font-size: 15px;
+  /* Component names are long (bundled libraries in parentheses); show them whole. */
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.licence > summary small {
+  display: block;
+  margin-top: 4px;
+  color: #adb1be;
+  font-size: 12px;
+}
+.licence p,
+.licenceNote {
+  margin: 10px 0 0;
+  color: #c3c6cf;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.licenceLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.licence pre {
+  max-height: 46vh;
+  overflow: auto;
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #0e1014;
+  color: #c3c6cf;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff24 transparent;
+}
+.licences > .historyTitle {
+  padding: 20px 0 6px;
+  border-top: 1px solid #ffffff16;
+}
+.licenceNote {
+  padding-top: 14px;
+  border-top: 1px solid #ffffff16;
 }
 .releaseMeta {
   display: flex;
@@ -2124,7 +2256,10 @@ body.swapping::after {
   row-gap: 26px;
 }
 .catalog .artists {grid-template-columns:repeat(auto-fill,minmax(124px,1fr));justify-items:center}
-.catalog .artists button {width:100%}
+/* Only the artist cards fill their cell; the pin button stays a 34px circle. A pinned card
+   keeps the home strip's width so the pin sits on the portrait's corner. */
+.catalog .artists button:not(.pinPick) {width:100%}
+.catalog .artists > .pinCard {width:124px; max-width:100%}
 #exchange .chooseNew {float:right; color:var(--accent); font-size:14px}
 #exchange .diff button:disabled {opacity:.55;cursor:default}
 

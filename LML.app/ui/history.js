@@ -247,31 +247,98 @@ const releases = [
     ],
   ],
 ]
-function showHistory() {
-  // Prevent the dialog from restoring focus to the hover-only trigger.
-  $('.aboutButton').blur()
+// The About page, shared by the desktop dialog and the phone apps: a version tab (version,
+// GitHub link and release notes) and a licence tab (LML's own terms and the third-party
+// components this platform ships, from licenses.js).
+const repoUrl = 'https://github.com/tp6xu4jo3/LML-LocalMusicLibrary'
+function aboutPlatform() {
+  if (typeof LML === 'undefined') return 'windows'
+  return LML.platform === 'ios' ? 'ios' : 'android'
+}
+function aboutLink(label, url) {
+  return '<button type="button" class="aboutLink" data-url="' + esc(url) + '">' + esc(label) + '</button>'
+}
+function aboutVersion(version) {
   const notes = releases
     .map(
       ([v, date, title, lines], i) =>
-        '<article><div class="releaseMeta"><strong>v' +
+        // The newest release is open; older ones fold so the page stays short on a phone.
+        '<details class="release"' + (i === 0 ? ' open' : '') + '><summary><div class="releaseMeta"><strong>v' +
         esc(v) +
         '</strong>' +
         (i === 0 ? '<span>目前版本</span>' : '') +
         '<time>2026 / ' +
         date.replace('-', ' / ') +
-        '</time></div>' +
-        '<h3>' +
+        '</time></div><h3>' +
         esc(title) +
-        '</h3><ul>' +
+        '</h3></summary><ul>' +
         lines.map((s) => '<li>' + esc(s) + '</li>').join('') +
-        '</ul></article>',
+        '</ul></details>',
     )
     .join('')
-  dialog(
-    '關於 LML',
-    '<div class="history"><div class="historyTitle">Local Music Library　/　版本紀錄</div>' +
-      notes +
-      '</div>',
+  return (
+    '<div class="aboutHead"><div><b>Local Music Library</b><small>' + esc(version) + '</small></div>' +
+    aboutLink('GitHub', repoUrl) + '</div>' +
+    '<div class="history"><div class="historyTitle">版本紀錄</div>' + notes + '</div>'
   )
+}
+function aboutLicences(platform) {
+  const item = (name, detail, files, extra = '') =>
+    '<details class="licence" data-files="' + esc(files.join('|')) + '"><summary><b>' + esc(name) +
+    '</b><small>' + esc(detail) + '</small></summary>' + extra + (files.length ? '<pre></pre>' : '') + '</details>'
+  const own = item('LML', 'LML 自有部分 · 個人非商業使用與學術研究', ['LICENSE'],
+    '<p>LML 的非商業限制只適用於 LML 自有部分；以下第三方元件依其各自的條款使用。</p>')
+  const parts = (licenseData.components[platform] || []).map((c) =>
+    item(
+      c.name,
+      [c.version !== '—' && c.version, c.licence].filter(Boolean).join(' · '),
+      c.files,
+      '<p>' + esc(c.way) + '</p>' +
+        (c.links.length ? '<div class="licenceLinks">' + c.links.map((l) => aboutLink(l.label, l.url)).join('') + '</div>' : ''),
+    ),
+  )
+  return (
+    '<div class="licences">' + own + '<div class="historyTitle">第三方元件</div>' + parts.join('') +
+    '<p class="licenceNote">GPL 元件的原始碼來源、執行時下載的元件與完整說明，見 ' +
+    aboutLink('THIRD_PARTY_LICENSES.md', repoUrl + '/blob/main/THIRD_PARTY_LICENSES.md') + '</p></div>'
+  )
+}
+function aboutBody() {
+  return (
+    '<div class="about"><div class="aboutTabs" role="tablist">' +
+    '<button type="button" role="tab" data-tab="version" aria-selected="true">版本</button>' +
+    '<button type="button" role="tab" data-tab="licences" aria-selected="false">授權</button>' +
+    '</div><div class="aboutPane" role="tabpanel"></div></div>'
+  )
+}
+// open(url) hands a link to the platform, which opens it in the browser.
+function wireAbout(root, version, open) {
+  const pane = root.querySelector('.aboutPane'),
+    tabs = [...root.querySelectorAll('.aboutTabs [data-tab]')]
+  const showTab = (tab) => {
+    tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === tab)))
+    pane.innerHTML = tab === 'version' ? aboutVersion(version) : aboutLicences(aboutPlatform())
+    // Full texts are long, so each one is filled in only when its entry is opened.
+    pane.querySelectorAll('details.licence').forEach((d) =>
+      d.addEventListener('toggle', () => {
+        const pre = d.querySelector('pre')
+        if (d.open && pre && !pre.textContent)
+          pre.textContent = d.dataset.files.split('|').map((f) => licenseData.texts[f] || '').join('\n\n' + '─'.repeat(24) + '\n\n')
+      }),
+    )
+  }
+  tabs.forEach((t) => (t.onclick = () => showTab(t.dataset.tab)))
+  pane.addEventListener('click', (e) => {
+    const link = e.target.closest('[data-url]')
+    if (link) open(link.dataset.url)
+  })
+  showTab('version')
+}
+// Desktop: the hover button beside the logo.
+function showHistory() {
+  // Prevent the dialog from restoring focus to the hover-only trigger.
+  $('.aboutButton').blur()
+  dialog('關於 LML', aboutBody())
+  wireAbout(modal, 'v' + releases[0][0], (url) => send('openLink', { url }))
   modal.scrollTop = 0
 }

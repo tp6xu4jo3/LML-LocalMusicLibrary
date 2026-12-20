@@ -100,3 +100,5 @@ LML 免費提供個人非商業使用與學術研究，禁止商業使用。請�
 iOS 內含 [Python Apple Support](https://github.com/beeware/Python-Apple-support)、[certifi](https://github.com/certifi/python-certifi) 和 [yt-dlp](https://github.com/yt-dlp/yt-dlp)。
 
 Android 下載功能採用 [yt-dlp](https://github.com/yt-dlp/yt-dlp)、[youtubedl-android 的原生元件](https://github.com/yausername/youtubedl-android)、[Python](https://www.python.org/)、[QuickJS](https://bellard.org/quickjs/) 與 [FFmpeg](https://ffmpeg.org/)。LML 的非商業限制僅適用於 LML 自有部分。
+
+完整條款見 [LICENSE](LICENSE)；各平台內含的第三方元件、版本與授權全文見 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) 與 [licenses/](licenses/)，App 內也可在「關於 → 授權」查看。

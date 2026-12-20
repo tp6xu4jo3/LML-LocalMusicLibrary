@@ -71,6 +71,10 @@ window.previewHost = (() => {
         song.lyrics = m.value
         return emit({ notice: '歌詞暫存於此分頁' })
       }
+      case 'openLink':
+        // The preview runs in a browser already: open About page links in a new tab.
+        if (/^https:\/\/(github\.com|ffmpeg\.org|lrclib\.net)\//.test(m.url)) window.open(m.url, '_blank', 'noopener')
+        break
       case 'importFiles':
         return emit({ notice: '網頁預覽無法匯入本機檔案，請使用 Windows、Android 或 iPhone 版' })
       case 'sync':

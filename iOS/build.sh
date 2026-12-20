@@ -25,8 +25,8 @@ chmod +x "$encoder"
 for song in ../docs/sample/*.opus; do
   "$encoder" -nostdin -loglevel error -y -i "$song" -vn -c:a aac -b:a 160k "Web/sample/$(basename "$song" .opus).m4a"
 done
-sips -z 120 120 ../Android/res/drawable/symbol.png --out LMLIcon@2x.png
-sips -z 180 180 ../Android/res/drawable/symbol.png --out LMLIcon@3x.png
+sips -z 120 120 icon.png --out LMLIcon@2x.png
+sips -z 180 180 icon.png --out LMLIcon@3x.png
 "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
 xcodebuild -quiet -project LML.xcodeproj -scheme LML -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 mkdir -p Payload

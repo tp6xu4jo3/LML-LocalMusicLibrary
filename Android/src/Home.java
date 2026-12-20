@@ -144,7 +144,7 @@ public class Home extends Activity {
             if (
               u.toString().startsWith(BASE) &&
               path.matches(
-                "/(mark[.]png|index[.]html|desktop[.]css|mobile[.]css|variants[.]js|shared[.]js|download[.]js|lyrics[.]js|motion[.]js|mobile[.]js)"
+                "/(mark[.]png|index[.]html|desktop[.]css|mobile[.]css|variants[.]js|shared[.]js|download[.]js|lyrics[.]js|motion[.]js|mobile[.]js|history[.]js|licenses[.]js)"
               )
             ) return new WebResourceResponse(
               path.endsWith("png")
@@ -524,7 +524,7 @@ public class Home extends Activity {
         try {
           if (!isDestroyed()) {
             if (
-              saving && !action.matches("focus|rotation|play|toggle|queue|prev|next|shuffle|repeat|jump|seek|playNext|reorder|lrclib")
+              saving && !action.matches("focus|rotation|play|toggle|queue|prev|next|shuffle|repeat|jump|seek|playNext|reorder|lrclib|openLink")
             ) message("正在處理曲庫，請稍候");
             else command(action, new JSONObject(data));
           }
@@ -575,6 +575,13 @@ public class Home extends Activity {
   }
 
   void command(String key, JSONObject data) throws Exception {
+    if (key.equals("openLink")) {
+      // About page links: only https pages on the hosts it shows, opened in the browser.
+      Uri link = Uri.parse(data.optString("url"));
+      if ("https".equals(link.getScheme()) && Arrays.asList("github.com", "ffmpeg.org", "lrclib.net").contains(link.getHost()))
+        startActivity(new Intent(Intent.ACTION_VIEW, link));
+      return;
+    }
     if (key.equals("lrclib")) {
       lrclib(data);
       return;

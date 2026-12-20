@@ -1,5 +1,6 @@
 'use strict'
 const LML = {
+  platform:'ios',
   send(action,raw='{}') {window.webkit.messageHandlers.player.postMessage({action,...JSON.parse(raw)})},
   importAudio(){
     menu('加入音樂', [
