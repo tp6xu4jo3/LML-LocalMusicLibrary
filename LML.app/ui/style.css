@@ -386,6 +386,32 @@ small,
   display: block;
   font-size: 15px;
 }
+/* Audio quality, left of a song's length: grey tiers for lossy, blue CD, gold Hi-Res. */
+.quality {
+  flex: none;
+  margin-right: -6px;
+  padding: 3px 6px 2px;
+  border: 1px solid #ffffff30;
+  border-radius: 6px;
+  color: #9ea2ae;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.2px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.quality.cd {
+  color: #6cb4ff;
+  border-color: #6cb4ff80;
+}
+.quality.hires {
+  color: #e2b65a;
+  border-color: #e2b65a90;
+}
+dialog .row .quality {
+  display: none;
+}
 .row time,
 .number,
 .sub {
@@ -563,6 +589,7 @@ dialog::backdrop {
   backdrop-filter: blur(9px);
 }
 dialog input,
+dialog textarea,
 select {
   display: block;
   width: 100%;
@@ -571,6 +598,33 @@ select {
   border-radius: 9px;
   margin: 9px 0 15px;
   border: 1px solid #ffffff12;
+}
+/* Import window: the file picker button stands where the link box would, the chosen names beside it. */
+dialog .pickFiles { display: flex; align-items: center; gap: 12px; margin: 9px 0 15px; min-width: 0; }
+dialog .pickFiles .pill { flex: none; width: auto; display: flex; align-items: center; gap: 7px; margin: 0; padding: 0 18px; height: 42px; background: #ffffff14; color: inherit; border: 1px solid #ffffff1f; }
+dialog .pickFiles .pill:hover { background: #ffffff22; }
+dialog .pickFiles span { min-width: 0; color: #aab2bf; font-size: 13px; line-height: 1.45; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-all; }
+/* Download links: one per line, about twice an input's height. */
+dialog textarea#link {
+  min-height: 92px;
+  resize: vertical;
+  font: inherit;
+  color: inherit;
+  line-height: 1.5;
+  white-space: pre;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+dialog .linkNote {
+  display: block;
+  margin: -9px 0 12px;
+  color: var(--accent);
+}
+dialog .linkNote:empty {
+  display: none;
+}
+#status {
+  white-space: pre-line;
 }
 dialog .pill {
   margin-top: 15px;
@@ -2291,6 +2345,20 @@ body.swapping::after {
 /* Shared progress, conflict and startup components. */
 progress { width:100%; height:8px; accent-color:var(--accent); }
 #downloadProgressBar[hidden] { display:none; }
+#downloadProgressBar.failed { accent-color:#e0706c; }
+#downloadProgressBar.paused { accent-color:#8d96a3; }
+#downloadProgressBar.paused::-webkit-progress-value { background:#8d96a3; }
+/* While a download or import runs, pause or continue it; a quieter button than start. */
+dialog .pill.pauseDownload { background:#ffffff14; color:inherit; border:1px solid #ffffff1f; display:flex; align-items:center; justify-content:center; gap:8px; }
+#downloadProgressBar.cancelled { accent-color:#8d96a3; }
+#downloadProgressBar.cancelled::-webkit-progress-value { background:#8d96a3; }
+/* Cancel (light red, like delete) and pause, the same size side by side. */
+dialog .runActions { display:flex; gap:10px; margin-top:15px; }
+dialog .runActions[hidden] { display:none; }
+dialog .runActions .pill { flex:1 1 0; width:auto; min-width:0; margin:0; }
+dialog .runActions .pill.danger { color:#ff878f; border:1px solid transparent; }
+dialog .runActions .pill:disabled { opacity:.55; cursor:default; }
+#downloadProgressBar.failed::-webkit-progress-value { background:#e0706c; }
 .startupSplash { position:fixed;inset:0;background:#000;z-index:120;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:22px;padding:24px; }
 .startupSplash .brand { margin:0; }
 .startupSplash progress { width:min(300px,80vw); }
@@ -2350,6 +2418,13 @@ dialog { --dlg-pad: 27px; }
   gap: 7px;
   border-radius: 25px;
   box-sizing: border-box;
+  white-space: nowrap;
+  min-width: 0;
+}
+/* The upload button names what it uploads ("上傳播放清單封面"), so it gets the larger share. */
+.coverEditor .editorActions > .localImage {
+  flex-grow: 1.6;
+  padding: 0 12px;
 }
 /* Tree editor for several songs: artist > albums or singles > songs. */
 .treeEditor .treeHint { color: #aab2bf; font-size: 13px; margin: 0 0 10px; }

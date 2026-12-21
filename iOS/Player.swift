@@ -19,6 +19,13 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     let downloads = Downloads()
     private var db: Record = ["tracks": [Record](), "albums": [Record](), "playlists": [Record](), "singles": [String](), "artistCovers": [String:String]()]
     private var tracks: [Record] { db["tracks"] as? [Record] ?? [] }
+    // Copies picked in the import window, kept until "開始匯入", and whether an import is running.
+    private var picked=[URL]()
+    private var importing=false
+    // "暫停" during an import: the next file waits until "繼續".
+    private var importPaused=false
+    // "取消" during an import: no further file is started.
+    private var importCancelled=false
     private var ready = false, wanted = false, resumeAfter = false, visual = false
     private var spectrum: Spectrum?
 
@@ -125,7 +132,30 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
             }
             ready = true
             call("LML.update",[db,appVersion])
+            fillQuality()
         } catch { call("toast",["無法讀取曲庫"]) }
+    }
+    // Songs from before 2.1.3 get their quality measured off the main thread, then saved once.
+    private func fillQuality() {
+        let todo=tracks.compactMap{t -> (String,URL)? in
+            guard t["quality"]==nil, let id=t["id"] as? String else {return nil}
+            return (id,root.appendingPathComponent(t["file"] as? String ?? id))
+        }
+        guard !todo.isEmpty else {return}
+        DispatchQueue.global(qos:.utility).async { [weak self] in
+            var found=[String:String]()
+            for (id,url) in todo {found[id]=Downloads.quality(url)}
+            DispatchQueue.main.async {
+                guard let self=self else {return}
+                var next=self.db
+                next["tracks"]=self.tracks.map{t -> Record in
+                    var t=t
+                    if t["quality"]==nil, let id=t["id"] as? String, let q=found[id] {t["quality"]=q}
+                    return t
+                }
+                try? self.save(next)
+            }
+        }
     }
     private func installDemo() throws {
         let folder=Bundle.main.bundleURL.appendingPathComponent("Web/sample")
@@ -233,47 +263,93 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         original.removeAll{$0==id}
         original.insert(id,at:(original.firstIndex(of:current) ?? -1)+1)
     }
+    // The import window's "選擇檔案": the picked copies stay here until "開始匯入"; the page gets their names.
     func documentPicker(_ controller:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]) {
-        Task {await importFiles(urls)}
+        for url in picked where !urls.contains(url) {try? FileManager.default.removeItem(at:url)}
+        picked=urls
+        call("filesPicked",[urls.map{$0.lastPathComponent}])
     }
-    // Embedded tags name the song when they exist; the same file picked twice is added once.
-    private func importFiles(_ urls:[URL]) async {
-        var added=0, skipped=0, failed=[String]()
-        for file in urls {
-            let id=UUID().uuidString, output=root.appendingPathComponent(id)
+    // Files picked in the import window, placed the way it says, like a download. Embedded tags
+    // name the song when they exist; audio already in the library is shared, not copied again.
+    private func importFiles(_ urls:[URL],options m:Record) async {
+        importing=true
+        defer {
+            importing=false
+            importPaused=false
+            importCancelled=false
+            for url in urls {try? FileManager.default.removeItem(at:url)}
+        }
+        let kind=m["kind"] as? String ?? "Singles"
+        let folder=(m["folder"] as? String ?? "").trimmingCharacters(in:.whitespacesAndNewlines)
+        let chosenArtist=(m["artist"] as? String ?? "").trimmingCharacters(in:.whitespacesAndNewlines)
+        var target=m["target"] as? String ?? ""
+        var added=0, reused=0, failed=[String]()
+        for (n,file) in urls.enumerated() {
+            while importPaused && !importCancelled {try? await Task.sleep(nanoseconds:300_000_000)}
+            if importCancelled {break}
+            call("downloadProgress",["第 \(n+1)/\(urls.count) 個檔案 · 正在匯入 \(file.lastPathComponent)",false,false,100*n/urls.count])
+            let fresh=UUID().uuidString, output=root.appendingPathComponent(fresh)
+            var copied=false
             do {
-                let audio=try AVAudioPlayer(contentsOf:file)
                 let hash=try Player.sha256(file)
-                if tracks.contains(where:{$0["sourceHash"] as? String == hash}) {skipped+=1;continue}
                 let tags=await Player.tags(file)
-                try FileManager.default.copyItem(at:file,to:output)
-                let title=tags.title ?? file.deletingPathExtension().lastPathComponent
-                let artist=tags.artist ?? "本機音樂"
-                var next=db
-                let item:Record=["id":id,"title":title,"artist":artist,"seconds":audio.duration,"sourceHash":hash]
-                next["tracks"]=tracks+[item]
-                if let album=tags.album {
-                    var albums=db["albums"] as? [Record] ?? []
-                    let i=albums.firstIndex{$0["title"] as? String == album && $0["artist"] as? String == artist} ?? albums.count
-                    if i==albums.count {albums.append(["id":UUID().uuidString,"title":album,"artist":artist,"year":0,"entries":[Record]()])}
-                    var entries=albums[i]["entries"] as? [Record] ?? []
-                    entries.append(["trackId":id,"number":entries.count+1])
-                    albums[i]["entries"]=entries
-                    next["albums"]=albums
+                let tagArtist=tags.artist ?? "本機音樂"
+                let artist=kind != "Playlists" && !chosenArtist.isEmpty ? chosenArtist : tagArtist
+                var next=db, list=tracks, id=fresh, shared=false
+                if let i=list.firstIndex(where:{$0["sourceHash"] as? String == hash}), let key=list[i]["id"] as? String {
+                    id=key
+                    shared=true
+                    if kind=="Singles" && !chosenArtist.isEmpty {list[i]["artist"]=chosenArtist}
                 } else {
-                    next["singles"]=(db["singles"] as? [String] ?? [])+[id]
+                    let audio=try AVAudioPlayer(contentsOf:file)
+                    try FileManager.default.copyItem(at:file,to:output)
+                    copied=true
+                    list.append(["id":id,"title":tags.title ?? file.deletingPathExtension().lastPathComponent,"artist":artist,
+                                 "seconds":audio.duration,"sourceHash":hash,"quality":Downloads.quality(file)])
+                }
+                next["tracks"]=list
+                // An album named in the window, or else the file's album tag; no album at all makes it a single.
+                let albumTitle=folder.isEmpty ? tags.album : folder
+                if kind=="Albums" && (!target.isEmpty || albumTitle != nil) {
+                    var albums=next["albums"] as? [Record] ?? []
+                    let i=albums.firstIndex{target.isEmpty
+                        ? $0["title"] as? String == albumTitle && (!folder.isEmpty || $0["artist"] as? String == artist)
+                        : $0["id"] as? String == target} ?? albums.count
+                    if i==albums.count {albums.append(["id":UUID().uuidString,"title":albumTitle ?? "匯入的歌曲","artist":artist,"year":0,"entries":[Record]()])}
+                    var entries=albums[i]["entries"] as? [Record] ?? []
+                    if !entries.contains(where:{$0["trackId"] as? String == id}) {
+                        entries.append(["trackId":id,"number":(entries.compactMap{$0["number"] as? Int}.max() ?? 0)+1])
+                    }
+                    albums[i]["entries"]=entries
+                    // A name typed in the window gathers every file into that one album.
+                    if !folder.isEmpty, let key=albums[i]["id"] as? String {target=key}
+                    next["albums"]=albums
+                } else if kind=="Playlists" {
+                    var lists=next["playlists"] as? [Record] ?? []
+                    let name=folder.isEmpty ? "匯入的歌曲" : folder
+                    let i=lists.firstIndex{target.isEmpty ? $0["title"] as? String == name : $0["id"] as? String == target} ?? lists.count
+                    if i==lists.count {lists.append(["id":UUID().uuidString,"title":name,"art":lists.count%6,"trackIds":[String]()])}
+                    var members=lists[i]["trackIds"] as? [String] ?? []
+                    if !members.contains(id) {members.append(id)}
+                    lists[i]["trackIds"]=members
+                    if let key=lists[i]["id"] as? String {target=key}
+                    next["playlists"]=lists
+                } else {
+                    var singles=next["singles"] as? [String] ?? []
+                    if !singles.contains(id) {singles.append(id)}
+                    next["singles"]=singles
                 }
                 try save(next)
-                added+=1
+                if shared {reused+=1} else {added+=1}
             } catch {
-                try? FileManager.default.removeItem(at:output)
+                if copied {try? FileManager.default.removeItem(at:output)}
                 failed.append(file.lastPathComponent)
             }
         }
-        var note="已匯入 \(added) 首"
-        if skipped>0 {note+="，\(skipped) 首已在音樂庫"}
+        var note=(importCancelled ? "已取消，已加入 " : "匯入完成，已加入 ")+"\(added) 首"
+        if reused>0 {note+="，\(reused) 首沿用音樂庫的音源"}
         if !failed.isEmpty {note+="，\(failed.count) 個檔案無法匯入："+failed.prefix(3).joined(separator:"、")+(failed.count>3 ? "…" : "")}
-        call("toast",[note])
+        call("downloadProgress",[note,true,failed.isEmpty && !importCancelled,100])
     }
     // LRCLIB lookups for the page: only its get and search endpoints, answered to
     // lrclibDone(request, status, body), the same way on Android.
@@ -324,7 +400,21 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
                         throw error
                     }
                 }
-            case "import":
+            case "importFiles":
+                guard !importing else {break}
+                guard !picked.isEmpty else {call("downloadProgress",["請先選擇檔案",true,false]);break}
+                let files=picked
+                picked=[]
+                Task {await importFiles(files,options:m)}
+            case "cancelDownload":
+                if importing {importCancelled=true;importPaused=false}
+                if downloads.running {downloads.cancel()}
+            case "pauseDownload":
+                let on=m["mode"] as? String == "pause"
+                if importing {importPaused=on}
+                if downloads.running {downloads.pause(on)}
+                call("downloadPausedChanged",[on && (importing || downloads.running)])
+            case "pickFiles":
                 let picker=UIDocumentPickerViewController(forOpeningContentTypes:[.audio],asCopy:true)
                 picker.delegate=self
                 picker.allowsMultipleSelection=true

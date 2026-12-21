@@ -20,6 +20,9 @@ window.previewHost = (() => {
       if (!db.albums.some((a) => a.id === l.coverAlbum)) l.coverAlbum = null
     })
   }
+  // The simulated download honours the window's pause button.
+  let previewPaused = false,
+    previewCancelled = false
   async function postMessage(m) {
     switch (m.cmd) {
       case 'scan': {
@@ -32,6 +35,10 @@ window.previewHost = (() => {
         try { record = await fetch('sample/album.json').then(r=>{if(!r.ok)throw Error('載入失敗');return r.json()}) }
         finally {splash.remove()}
         const tracks = record.tracks.map((t, i) => ({ ...t, cover: 'track' + i, name: t.title }))
+        // The quality badge, measured like the apps do: average bitrate from size and length.
+        await Promise.all(tracks.map((t) => fetch('sample/' + t.file, { method: 'HEAD' })
+          .then((r) => { const size = +r.headers.get('content-length'); if (size && t.seconds) t.quality = 'lossy/' + Math.round(size * 8 / t.seconds / 1000) })
+          .catch(() => {})))
         tracks.forEach((t, i) => art.set(t.cover, design(i % 6)))
         art.set('album', design(4))
         art.set('artist', design(1))
@@ -75,8 +82,19 @@ window.previewHost = (() => {
         // The preview runs in a browser already: open About page links in a new tab.
         if (/^https:\/\/(github\.com|ffmpeg\.org|lrclib\.net)\//.test(m.url)) window.open(m.url, '_blank', 'noopener')
         break
-      case 'importFiles':
-        return emit({ notice: '網頁預覽無法匯入本機檔案，請使用 Windows、Android 或 iPhone 版' })
+      case 'pickFiles': {
+        // A real file picker; nothing is read, the preview only shows the chosen names.
+        const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: 'audio/*' })
+        input.onchange = () => emit({ picked: [...input.files].map((f) => f.name) })
+        input.click()
+        return
+      }
+      case 'importFiles': {
+        emit({ status: '模擬匯入', position: 1, total: 1, added: 0, skipped: 0 })
+        await new Promise((r) => setTimeout(r, 350))
+        emit({ done: true, results: [], skipped: 0, position: 1, total: 1, kind: m.kind })
+        return emit({ notice: '網頁預覽不會匯入本機檔案，請使用 Windows、Android 或 iPhone 版' })
+      }
       case 'sync':
         if (m.mode !== 'scan') return emit({ syncEnd: '預覽完成，沒有傳送檔案。' })
         return emit({
@@ -90,8 +108,24 @@ window.previewHost = (() => {
             },
           },
         })
+      case 'cancelDownload':
+        previewCancelled = true
+        previewPaused = false
+        return
+      case 'pauseDownload':
+        previewPaused = m.mode === 'pause'
+        return emit({ downloadPaused: previewPaused })
       case 'download': {
-        for(let i=1;i<=3;i++){emit({status:'模擬下載',position:i,total:3,added:0,skipped:0});await new Promise(r=>setTimeout(r,350))}
+        previewPaused = previewCancelled = false
+        for (let i = 1; i <= 3; i++) {
+          for (let step = 0; step <= 100; step += 25) {
+            while (previewPaused) await new Promise((r) => setTimeout(r, 200))
+            if (previewCancelled)
+              return emit({ done: true, cancelled: true, failure: '已取消', results: [], skipped: 0, position: i, total: 3, kind: m.kind })
+            emit({ status: '模擬下載 ' + step + '%', position: i, total: 3, added: i - 1, skipped: 0, percent: step })
+            await new Promise((r) => setTimeout(r, 300))
+          }
+        }
         emit({done:true,results:[],skipped:0,position:3,total:3,kind:m.kind})
         return emit({notice:'模擬下載完成，未下載實際音檔'})
       }

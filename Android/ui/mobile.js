@@ -173,6 +173,7 @@ function rows(ids, jump = false) {
           (pick ? '<input type="checkbox" aria-label="選取 ' + esc(title(t)) + '">' : '') +
           img(cover(t)) +
           songNames(t) +
+          qualityBadge(t.quality) +
           '<time>' +
           time(t.seconds) +
           '</time>' +
@@ -668,7 +669,7 @@ function editor(o = null, ids = []) {
     '<section class="coverEditor playlistEditor"><img class="coverPreview" src="' + (o ? art(o) : design(choice)) + '">' +
       '<label>播放清單名稱<input id="listName" maxlength="55" placeholder="播放清單名稱" value="' + esc(o?.title || '') + '"></label>' +
       pickButtons(choice, choices, songCovers) +
-      '<div class="editorActions"><button type="button" class="localImage">' + icon('download') + '從本機上傳</button>' +
+      '<div class="editorActions"><button type="button" class="localImage">' + icon('download') + '上傳播放清單封面</button>' +
       label('option', '儲存', 'pill') + '</div></section>',
     () => {
       const name = $('#listName').value.trim()
@@ -911,11 +912,25 @@ document.onclick = (e) => {
       break
     case 'download':
       if (LML.importAudio) LML.importAudio()
-      else menu('加入音樂', [['YouTube Music 下載', downloads], ['從檔案匯入', () => send('import')]])
+      else menu('加入音樂', [['下載音樂', () => downloads()], ['從檔案匯入', () => downloads(true)]])
       break
     case 'fetch':
       lyricBase = new Set(all)
       submitDownload()
+      break
+    case 'pickFiles':
+      send('pickFiles')
+      break
+    case 'pauseDownload':
+      togglePause()
+      break
+    case 'cancelDownload':
+      cancelDownload()
+      break
+    case 'importStart':
+      if (!pickedFiles.length) return submitImport()
+      lyricBase = new Set(all)
+      submitImport()
       break
     case 'lyrics':
       Lyrics.toggle()
@@ -1208,16 +1223,30 @@ function downloadProgress(text, done = false, ok = false, percent = null) {
   if (done) downloaded()
   downloadState = text
   busy = !done
-  if ($('#status')) $('#status').textContent = text
+  // A cancelled download or import stops the bar where it was, in grey.
+  const cancelled = done && downloadCancelling
+  if (done) downloadPaused = downloadCancelling = false
+  if ($('#status')) $('#status').textContent = pausedText(text)
   const bar=$('#downloadProgressBar')
-  if(bar){bar.hidden=false;if(done&&ok)bar.value=100;else if(percent!=null)bar.value=percent;else bar.removeAttribute('value')}
-  if (done && $('#link')) {
+  if (bar) {
+    bar.hidden = false
+    // A failed download stops the bar where it was, in red, instead of running on.
+    const failed = done && !ok
+    bar.classList.toggle('failed', failed && !cancelled)
+    bar.classList.toggle('cancelled', cancelled)
+    if (failed) { if (!bar.hasAttribute('value')) bar.value = 100 }
+    else if (done) bar.value = 100
+    else if (percent != null) bar.value = percent
+    else bar.removeAttribute('value')
+  }
+  showPause()
+  const start = modal.open && modal.querySelector('[data-a=fetch],[data-a=importStart]')
+  if (done && start) {
     if (ok) modal.close()
     else {
       $('dialog fieldset').disabled = false
       $('dialog fieldset').hidden = false
-      $('[data-a=fetch]').disabled = false
-      $('[data-a=fetch]').hidden = false
+      start.disabled = start.hidden = false
     }
   }
   if (done) toast(text)

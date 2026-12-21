@@ -34,7 +34,7 @@ function editor(edit = false, files = []) {
       '<small>原創封面</small><div class="coverGrid">' + picks + '</div>' +
       (covers ? '<small>清單內的專輯與單曲</small><div class="coverGrid">' + covers + '</div>' : '') +
       '<div class="editorActions"><button class="localImage" data-a="playlistUpload">' + icon('download') +
-      '從本機上傳</button><button class="pill" data-a="save">儲存</button></div></section>',
+      '上傳播放清單封面</button><button class="pill" data-a="save">儲存</button></div></section>',
   )
   $('#name').focus()
   updateListUpload(fromSong)
@@ -90,7 +90,7 @@ function pickCover(draft) {
 let batchLabel = ''
 function progressText(d) {
   const count = d.total ? '第 ' + d.position + ' / ' + d.total + ' 首　' : ''
-  return count + d.status + '　·　已加入 ' + d.added + ' 首　·　跳過 ' + d.skipped + ' 首'
+  return count + d.status + '　·　已加入 ' + d.added + ' 首' + (d.skipped ? '　·　跳過 ' + d.skipped + ' 首' : '')
 }
 function downloadSummary(d) {
   const added = d.results?.length || 0,

@@ -58,6 +58,8 @@ partial class Player : Form
     CoreWebView2 web;
     const string url = "https://lml.local/LML.app/ui/index.html";
     bool busy;
+    // Files picked in the import window, kept until "開始匯入".
+    string[] pickedFiles;
     static string tools = Path.GetFullPath("LML.app/tools");
     static string data = Path.GetFullPath("LML.app/data");
     static JavaScriptSerializer Json
@@ -379,6 +381,26 @@ partial class Player : Form
             gate.Release();
         }
     }
+    // Measures songs that have no quality yet, off the page's way, then shows the badges.
+    bool filling;
+    async void FillQualityLater()
+    {
+        if (filling)
+            return;
+        filling = true;
+        try
+        {
+            if (await Task.Run(() => FillQuality()))
+                await RefreshLibrary();
+        }
+        catch (Exception)
+        {
+        }
+        finally
+        {
+            filling = false;
+        }
+    }
     async Task HandleMsg(Dictionary<string, string> m)
     {
         if (syncing && !new[] { "min", "max", "close", "drag", "decode" }.Contains(m["cmd"]))
@@ -437,6 +459,7 @@ partial class Player : Form
             if (mini)
                 Post(new { mini });
             await RefreshLibrary();
+            FillQualityLater();
             break;
         case "save":
             // The page sends every playlist; a download may be adding to them right now.
@@ -566,21 +589,41 @@ partial class Player : Form
                 Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true });
             break;
         }
-        case "importFiles":
+        case "cancelDownload":
+            Cancel();
+            break;
+        case "pauseDownload":
+            Pause(busy && m["mode"] == "pause");
+            break;
+        case "pickFiles":
         {
+            // The import window's "選擇檔案": the paths stay here, the page only gets the names.
             if (busy)
             {
-                Post(new { error = "請先等候下載或匯入完成" });
+                Post(new { notice = "請先等候下載或匯入完成" });
                 break;
             }
-            string[] picked;
             using (var dialog = new OpenFileDialog { Multiselect = true, Title = "選擇要匯入的音檔",
                 Filter = "音訊檔|*.mp3;*.m4a;*.aac;*.flac;*.wav;*.ogg;*.opus;*.webm|所有檔案|*.*" })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                     break;
-                picked = dialog.FileNames;
+                pickedFiles = dialog.FileNames;
             }
+            Post(new { picked = pickedFiles.Select(x => Path.GetFileName(x)).ToArray() });
+            break;
+        }
+        case "importFiles":
+        {
+            if (busy)
+                return;
+            if (pickedFiles == null || pickedFiles.Length == 0)
+            {
+                Post(new { failure = "請先選擇檔案" });
+                break;
+            }
+            var files = pickedFiles;
+            pickedFiles = null;
             busy = true;
             try
             {
@@ -589,24 +632,39 @@ partial class Player : Form
                     if (MessageBox.Show(this, "首次使用需從 GitHub 下載 yt-dlp、Deno、FFmpeg 元件（約 275 MB）。繼續？", "LML",
                                         MessageBoxButtons.YesNo) != DialogResult.Yes)
                     {
-                        Post(new { error = "已取消安裝元件" });
+                        Post(new { failure = "已取消安裝元件" });
                         break;
                     }
-                    Post(new { notice = "正在下載與驗證元件…" });
+                    Post(new { status = "正在下載與驗證元件…", added = 0, skipped = 0 });
                     await Task.Run(() => InstallTools());
                 }
-                Post(new { notice = "正在匯入 " + picked.Length + " 個檔案…" });
-                string note = await Task.Run(() => ImportFiles(picked));
+                var results = new List<Result>();
+                string kind = m["kind"];
+                var failed = await Task.Run(() => ImportFiles(files, kind, m["folder"], m["target"], m["artist"], results,
+                    (i, name) => {
+                        var update = new { status = "正在匯入 " + name, position = i + 1, total = files.Length,
+                                           added = i, skipped = 0 };
+                        if (!IsDisposed)
+                            BeginInvoke((Action)(() => Post(update)));
+                    }));
+                string failure = failed.Count == 0 ? null
+                    : failed.Count + " 個檔案無法匯入：" + String.Join("、", failed.Take(3)) + (failed.Count > 3 ? "…" : "");
+                bool cancelled = cancelling;
+                if (cancelled)
+                    failure = "已取消" + (failure == null ? "" : "；" + failure);
                 await RefreshLibrary();
-                Post(new { notice = note });
+                Post(new { done = true, failure, cancelled, results, skipped = 0, total = files.Length,
+                           position = cancelled ? results.Count : files.Length, kind });
             }
             catch (Exception ex)
             {
-                Post(new { error = ex.Message });
+                Post(new { failure = ex.Message });
             }
             finally
             {
                 busy = false;
+                Pause(false, false);
+                cancelling = false;
             }
             break;
         }
@@ -626,18 +684,41 @@ partial class Player : Form
                 var results = new List<Result>();
                 var errors = new DownloadErrors(m["kind"] != "Singles");
                 string failure = null;
-                try
+                // One link per line, each downloaded in turn; repeats and blank lines are skipped.
+                var links = m["link"].Split('\n').Select(x => x.Trim()).Where(x => x != "")
+                                .Distinct(StringComparer.Ordinal).Take(50).ToList();
+                var failed = new List<string>();
+                string target = m["target"];
+                for (int i = 0; i < links.Count && !cancelling; i++)
                 {
-                    await Task.Run(() => Download(m["link"], m["format"], m["kind"], m["folder"], m["target"],
-                                                  m["artist"], results, errors));
+                    errors.link = i + 1;
+                    errors.links = links.Count;
+                    errors.position = errors.total = 0;
+                    int before = results.Count;
+                    try
+                    {
+                        await Task.Run(() => Download(links[i], m["format"], m["kind"], m["folder"], target,
+                                                      m["artist"], results, errors));
+                    }
+                    catch (Exception ex)
+                    {
+                        if (!cancelling)
+                            failed.Add(links.Count > 1 ? "第 " + (i + 1) + " 個連結：" + ex.Message : ex.Message);
+                    }
+                    // Every link of an album or playlist download goes into the same one.
+                    var made = results.Skip(before).FirstOrDefault(x => x.collection != null);
+                    if (m["kind"] != "Singles" && made != null)
+                        target = made.collection;
                 }
-                catch (Exception ex)
-                {
-                    failure = ex.Message;
-                }
+                if (failed.Count > 0)
+                    failure = String.Join("\n", failed.Take(5)) + (failed.Count > 5 ? "\n…另有 " + (failed.Count - 5) + " 個連結失敗" : "");
+                bool cancelled = cancelling;
+                if (cancelled)
+                    failure = "已取消" + (failure == null ? "" : "\n" + failure);
                 await RefreshLibrary();
-                Post(new { done = true, failure, results, skipped = errors.Count, total = errors.total,
-                           position = errors.position, kind = m["kind"] });
+                Post(new { done = true, failure, cancelled, results, skipped = errors.Count, total = errors.total,
+                           position = errors.position, kind = m["kind"], links = links.Count, failedLinks = failed.Count });
+                FillQualityLater();
             }
             catch (Exception ex)
             {
@@ -646,6 +727,8 @@ partial class Player : Form
             finally
             {
                 busy = false;
+                Pause(false, false);
+                cancelling = false;
             }
             break;
         }
@@ -714,6 +797,7 @@ partial class Player : Form
     {
         readonly bool batch;
         readonly HashSet<string> skipped = new HashSet<string>();
+        public int link = 1, links = 1;
         string last = "", other = "";
         public volatile int Count;
         public int position, total;
@@ -769,10 +853,12 @@ partial class Player : Form
             return last == "" ? "下載未完成，請檢查網路及連結" : last;
         }
     }
-    void Progress(DownloadErrors errors, int added, string status)
+    void Progress(DownloadErrors errors, int added, string status, double percent = -1)
     {
+        if (errors.links > 1)
+            status = "第 " + errors.link + "/" + errors.links + " 個連結 · " + status;
         var update =
-            new { status, position = errors.position, total = errors.total, added, skipped = errors.Count };
+            new { status, position = errors.position, total = errors.total, added, skipped = errors.Count, percent };
         if (!IsDisposed)
             BeginInvoke((Action)(() => Post(update)));
     }
@@ -783,14 +869,13 @@ partial class Player : Form
         var missing = MissingTools("yt-dlp", "ffmpeg", "ffprobe", "deno");
         if (missing.Length != 0)
             throw new Exception("下載前請先將 " + missing + " 放入 LML.app/tools");
-        if (!Uri.TryCreate(link, UriKind.Absolute, out u) || u.Scheme != "https" ||
-            !(u.Host == "youtu.be" || u.Host == "youtube.com" || u.Host.EndsWith(".youtube.com")) ||
-            link.Contains("\""))
-            throw new Exception("請貼上 YouTube Music 或 YouTube 的 HTTPS 連結");
+        if (!Uri.TryCreate(link, UriKind.Absolute, out u) || u.Scheme != "https" || link.Contains("\""))
+            throw new Exception("請貼上 https:// 開頭的連結");
         if (!"best mp3 m4a opus wav flac aac alac vorbis".Split(' ').Contains(fmt))
             throw new Exception("格式不支援");
         if (!new[] { "Albums", "Playlists", "Singles" }.Contains(kind))
             throw new Exception("無效分類");
+        Gate();
         if (kind == "Singles" && ReuseSingle(u, results, albumArtist))
             return;
         if (kind == "Singles")
@@ -799,11 +884,11 @@ partial class Player : Form
             Directory.CreateDirectory(Path.Combine(data, "incoming", Guid.NewGuid().ToString("N"))).FullName;
         string field = kind == "Albums" ? "playlist_title,album,title" : "playlist_title,title";
         string report = "after_move:LML:%(filepath)j\t%(" + field +
-                        ")j\t%(playlist_index)03d\t%(id)j\t%(title)j\t%(artist,uploader)j";
+                        ")j\t%(playlist_index)03d\t%(id)j\t%(title)j\t%(artist,uploader)j\t%(extractor_key)j\t%(acodec)j\t%(abr)s";
         string args =
             "--ignore-config --no-overwrites --windows-filenames --newline --encoding utf-8 --no-warnings --js-runtimes " +
             Q("deno:" + tools + "\\deno.exe") + " --ffmpeg-location " + Q(tools) + " -P " + Q(stage) +
-            " -o \"%(title).130B [%(id)s].%(ext)s\" -f bestaudio --no-simulate --progress --print " +
+            " -o \"%(title).130B [%(id)s].%(ext)s\" -f bestaudio/best --no-simulate --progress --print " +
             Q(report) +
             (kind == "Singles" ? " --no-playlist --playlist-items 1"
                                : " --yes-playlist --no-abort-on-error") +
@@ -820,6 +905,7 @@ partial class Player : Form
                 string importError = null;
                 p.ErrorDataReceived += (s, e) => errors.Read(e.Data);
                 p.Start();
+                Hold(p);
                 p.BeginErrorReadLine();
                 string line;
                 while ((line = p.StandardOutput.ReadLine()) != null)
@@ -834,11 +920,12 @@ partial class Player : Form
                         var parts = line.Substring(4).Split('\t');
                         try
                         {
-                            if (parts.Length != 6)
+                            if (parts.Length != 9)
                                 throw new Exception("無法辨識下載資訊");
                             var info =
-                                parts.Select((x, i) => i == 2 || x == "NA" ? x : Json.Deserialize<string>(x))
+                                parts.Select((x, i) => i == 2 || i == 8 || x == "NA" ? x : Json.Deserialize<string>(x))
                                     .ToArray();
+                            Gate();
                             Progress(errors, results.Count, "正在匯入音樂庫");
                             var result = Import(stage, kind, folder, target, fmt, info, albumArtist);
                             if (kind != "Singles")
@@ -854,10 +941,13 @@ partial class Player : Form
                     }
                     var percent =
                         System.Text.RegularExpressions.Regex.Match(line, @"^\[download\]\s+(\d+(?:\.\d+)?%)");
-                    if (percent.Success)
-                        Progress(errors, results.Count, "下載中 " + percent.Groups[1].Value);
+                    double share;
+                    if (percent.Success && double.TryParse(percent.Groups[1].Value.TrimEnd('%'), System.Globalization.NumberStyles.Float,
+                                                           System.Globalization.CultureInfo.InvariantCulture, out share))
+                        Progress(errors, results.Count, "下載中 " + percent.Groups[1].Value, share);
                 }
                 p.WaitForExit();
+                Hold(null);
                 string failure = importError ?? errors.Failure(p.ExitCode, results.Count);
                 if (failure != null)
                     throw new Exception(failure);
@@ -865,6 +955,10 @@ partial class Player : Form
         }
         finally
         {
+            Hold(null);
+            // A stopped yt-dlp may still hold its partial file for a moment.
+            if (cancelling)
+                System.Threading.Thread.Sleep(600);
             // The stage folder belongs to this download only: imported songs were moved out,
             // whatever is left is a partial download or a failed conversion.
             try { Directory.Delete(stage, true); } catch (IOException) {} catch (UnauthorizedAccessException) {}

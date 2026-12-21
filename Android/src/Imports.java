@@ -43,46 +43,49 @@ final class Imports {
   }
 
   int imported, duplicates;
+  boolean cancelled;
   final List<String> failed = new ArrayList<>();
 
-  // Files the user picked: one bad file is reported and the rest of the batch still goes in.
-  String runFiles(List<Uri> files) throws Exception {
-    JSONObject options = new JSONObject().put("picked", true);
-    for (Uri uri : files) {
+  // Files the user picked, placed the way the import window says (options: kind, target, folder,
+  // artist). One bad file is reported and the rest of the batch still goes in.
+  String runFiles(List<Uri> files, JSONObject options) throws Exception {
+    options.put("picked", true);
+    for (int i = 0; i < files.size(); i++) {
+      try {
+        Downloader.hold();
+      } catch (Downloader.Cancelled stop) {
+        cancelled = true;
+        break;
+      }
+      Uri uri = files.get(i);
+      if (context instanceof Home) {
+        final String text = "第 " + (i + 1) + "/" + files.size() + " 個檔案 · 正在匯入 " + displayName(uri);
+        final int percent = 100 * i / files.size();
+        Home activity = (Home) context;
+        activity.runOnUiThread(() -> activity.js("downloadProgress(" + JSONObject.quote(text) + ",false,false," + percent + ")"));
+      }
       try {
         run(options, Collections.singletonList(uri));
       } catch (Exception e) {
         failed.add(displayName(uri) + "（" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()) + "）");
       }
     }
-    String note = "已匯入 " + imported + " 首";
-    if (duplicates > 0) note += "，" + duplicates + " 首已在音樂庫";
+    String note = (cancelled ? "已取消，已加入 " : "匯入完成，已加入 ") + imported + " 首";
+    if (duplicates > 0) note += "，" + duplicates + " 首沿用音樂庫的音源";
     if (!failed.isEmpty()) note += "，" + failed.size() + " 個檔案無法匯入：" + String.join("、", failed.subList(0, Math.min(3, failed.size()))) + (failed.size() > 3 ? "…" : "");
     return note;
   }
 
   String displayName(Uri uri) {
-    try (android.database.Cursor c = lib.resolver.query(uri, new String[] { android.provider.OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+    return displayName(lib.resolver, uri);
+  }
+
+  static String displayName(android.content.ContentResolver resolver, Uri uri) {
+    try (android.database.Cursor c = resolver.query(uri, new String[] { android.provider.OpenableColumns.DISPLAY_NAME }, null, null, null)) {
       if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
     } catch (Exception ignored) {}
     String last = uri.getLastPathSegment();
     return last == null ? "檔案" : last.replaceFirst("^.*/", "");
-  }
-
-  // An album tag puts the song in the album of that name and artist, made if it is missing.
-  void tagAlbum(String id, String title, String artist) throws Exception {
-    JSONArray albums = lib.db.getJSONArray("albums");
-    JSONObject album = null;
-    for (int i = 0; i < albums.length() && album == null; i++) {
-      JSONObject a = albums.getJSONObject(i);
-      if (title.equals(a.optString("title")) && artist.equals(a.optString("artist"))) album = a;
-    }
-    if (album == null) {
-      album = new JSONObject().put("id", uid()).put("title", title).put("artist", artist).put("year", 0).put("entries", new JSONArray());
-      albums.put(album);
-    }
-    JSONArray entries = album.getJSONArray("entries");
-    entries.put(new JSONObject().put("number", entries.length() + 1).put("trackId", id));
   }
 
   void run(JSONObject options, List<Uri> local) throws Exception {
@@ -130,7 +133,7 @@ final class Imports {
         String hash = hex(digest.digest());
         if (demo && !hash.equals(sample.getString("sha256"))) throw new IOException("下載驗證失敗");
         MediaMetadataRetriever media = new MediaMetadataRetriever();
-        String title, ext, mime, performer, tagAlbum = "";
+        String title, ext, mime, performer, tagAlbum = "", owner = "", trackNumber = "";
         double seconds;
         try {
           media.setDataSource(temp.getPath());
@@ -144,9 +147,11 @@ final class Imports {
           title = demo ? sample.getString("title") : media.extractMetadata(7);
           performer = artist.isEmpty() ? media.extractMetadata(2) : artist;
           if (picked) {
-            String albumArtist = media.extractMetadata(13), albumTag = media.extractMetadata(1);
+            String albumArtist = media.extractMetadata(13), albumTag = media.extractMetadata(1), number = media.extractMetadata(0);
             if ((performer == null || performer.trim().isEmpty()) && albumArtist != null) performer = albumArtist;
             if (albumTag != null) tagAlbum = albumTag.trim();
+            if (albumArtist != null) owner = albumArtist.trim();
+            if (number != null) trackNumber = number;
           }
           if (title == null || title.trim().isEmpty()) title = (picked ? displayName(uri) : uri
             .getLastPathSegment())
@@ -207,14 +212,22 @@ final class Imports {
             .put("title", title)
             .put("artist", performer)
             .put("seconds", seconds)
+            .put("quality", quality(temp, "", 0))
             .put("hash", key)
             .put("sourceHash", key)
             .put("videos", new JSONArray());
           lib.addTrack(t, path);
-          if (picked && !tagAlbum.isEmpty()) tagAlbum(id, tagAlbum, performer);
+          if (picked) place(options, id, tagAlbum, artist.isEmpty() && !owner.isEmpty() ? owner : performer, trackNumber);
           else if (album.isEmpty()) lib.db.getJSONArray("singles").put(id);
           imported++;
-        } else duplicates++;
+        } else {
+          duplicates++;
+          // Audio already in the library is shared: it still goes where the window says.
+          if (picked) {
+            if (!artist.isEmpty() && "Singles".equals(options.optString("kind"))) lib.live(id).put("artist", artist);
+            place(options, id, tagAlbum, artist.isEmpty() && !owner.isEmpty() ? owner : performer, trackNumber);
+          }
+        }
         if (added.add(id)) entries.put(
           new JSONObject().put("number", entries.length() + 1).put("trackId", id)
         );
@@ -236,6 +249,54 @@ final class Imports {
           .put("entries", entries)
       );
     }
+  }
+
+  // Where a picked file goes: an album named in the window (or else the file's album tag), a
+  // playlist ("匯入的歌曲" when unnamed), or a single. A name typed in the window, or a playlist,
+  // gathers every file of the batch into that one item.
+  void place(JSONObject options, String id, String tagAlbum, String owner, String trackNumber) throws Exception {
+    String kind = options.optString("kind", "Singles");
+    String folder = options.optString("folder", "").trim(), target = options.optString("target", "");
+    boolean album = kind.equals("Albums");
+    if (album && folder.isEmpty() && target.isEmpty() && tagAlbum.isEmpty()) kind = "Singles";
+    if (!album && !kind.equals("Playlists")) {
+      append(lib.db.getJSONArray("singles"), id, false);
+      return;
+    }
+    String name = !folder.isEmpty() ? folder : album ? tagAlbum : "匯入的歌曲";
+    JSONArray groups = lib.db.getJSONArray(album ? "albums" : "playlists");
+    JSONObject selected = null;
+    for (int i = 0; i < groups.length() && selected == null; i++) {
+      JSONObject g = groups.getJSONObject(i);
+      if (!target.isEmpty() ? target.equals(g.optString("id"))
+        : name.equals(g.optString("title")) && (!album || !folder.isEmpty() || owner.equals(g.optString("artist")))) selected = g;
+    }
+    if (selected == null) {
+      selected = new JSONObject().put("id", uid()).put("title", name);
+      if (album) selected.put("artist", owner).put("entries", new JSONArray()).put("year", 0);
+      else selected.put("art", groups.length() % 6).put("trackIds", new JSONArray());
+      groups.put(selected);
+    }
+    if (!album || !folder.isEmpty()) options.put("target", selected.getString("id"));
+    if (!album) {
+      append(selected.getJSONArray("trackIds"), id, false);
+      return;
+    }
+    JSONArray entries = selected.getJSONArray("entries");
+    int highest = 0, wanted = 0;
+    for (int i = 0; i < entries.length(); i++) {
+      JSONObject e = entries.getJSONObject(i);
+      if (id.equals(e.optString("trackId"))) return;
+      highest = Math.max(highest, e.optInt("number"));
+    }
+    java.util.regex.Matcher m = java.util.regex.Pattern.compile("^\\s*(\\d+)").matcher(trackNumber);
+    if (m.find()) try { wanted = Integer.parseInt(m.group(1)); } catch (NumberFormatException ignored) {}
+    for (int i = 0; i < entries.length() && wanted > 0; i++) if (entries.getJSONObject(i).optInt("number") == wanted) wanted = 0;
+    List<JSONObject> sorted = new ArrayList<>();
+    for (int i = 0; i < entries.length(); i++) sorted.add(entries.getJSONObject(i));
+    sorted.add(new JSONObject().put("trackId", id).put("number", wanted > 0 ? wanted : highest + 1));
+    sorted.sort((x, y) -> Integer.compare(x.optInt("number"), y.optInt("number")));
+    selected.put("entries", new JSONArray(sorted));
   }
 
   void store(File temp, String path, String hash, String file) throws Exception {
@@ -273,6 +334,9 @@ final class Imports {
 
   void accept(JSONObject request, JSONObject meta, File audio) throws Exception {
     String video = meta.getString("id");
+    // YouTube ids stay bare, as before 2.1.3; ids from other sites carry the site's name.
+    String site = meta.optString("extractor_key", "Youtube");
+    if (!site.isEmpty() && !site.equals("Youtube") && !site.equals("null")) video = site.toLowerCase(Locale.ROOT) + ":" + video;
     String title = meta.optString("title", video);
     String artist = request.optString("artist", "").trim();
     String performer = artist.isEmpty()
@@ -300,6 +364,7 @@ final class Imports {
     if (song == null) {
       String ext = audio.getName().substring(audio.getName().lastIndexOf('.') + 1);
       if (!ext.matches("opus|webm|m4a|flac|mp3|wav|ogg|aac")) throw new IOException("音訊格式無法匯入");
+      String quality = quality(audio, meta.optString("acodec", ""), meta.optDouble("abr", 0));
       String file = hash + "." + ext, path = "Audio/" + file;
       store(audio, path, hash, file);
       String key = uid();
@@ -312,6 +377,7 @@ final class Imports {
         .put("hash", hash)
         .put("sourceHash", hash)
         .put("seconds", meta.optDouble("duration", 0))
+        .put("quality", quality)
         .put("videos", new JSONArray().put(video));
       lib.addTrack(song, path);
     } else if (!artist.isEmpty() && kind.equals("Singles")) song.put("artist", artist);
@@ -341,6 +407,50 @@ final class Imports {
     }
     request.put("target", selected.getString("id"));
     append(selected.getJSONArray(album ? "entries" : "trackIds"), id, album);
+  }
+
+  static boolean lossless(String codec) {
+    codec = codec == null ? "" : codec.toLowerCase(Locale.ROOT);
+    return codec.matches("flac|alac|wavpack|ape|tta|truehd|mlp|pcm_.*|audio/flac|audio/alac|audio/raw|audio/x-wav|audio/wav");
+  }
+
+  static String quality(File f, String sourceCodec, double sourceKbps) {
+    try (FileInputStream in = new FileInputStream(f)) {
+      return quality(in.getFD(), f.length(), sourceCodec, sourceKbps);
+    } catch (Exception e) {
+      return "";
+    }
+  }
+
+  // "lossless/44100" or "lossy/160" (sample rate or kbps); the page turns it into a badge. A
+  // download is bounded by its source: a lossy stream saved as FLAC is still only as good as it.
+  static String quality(FileDescriptor fd, long size, String sourceCodec, double sourceKbps) {
+    android.media.MediaExtractor ex = new android.media.MediaExtractor();
+    try {
+      ex.setDataSource(fd);
+      for (int i = 0; i < ex.getTrackCount(); i++) {
+        android.media.MediaFormat f = ex.getTrackFormat(i);
+        String mime = f.getString(android.media.MediaFormat.KEY_MIME);
+        if (mime == null || !mime.startsWith("audio/")) continue;
+        int rate = f.containsKey(android.media.MediaFormat.KEY_SAMPLE_RATE) ? f.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE) : 0;
+        double seconds = f.containsKey(android.media.MediaFormat.KEY_DURATION) ? f.getLong(android.media.MediaFormat.KEY_DURATION) / 1e6 : 0;
+        double kbps = f.containsKey(android.media.MediaFormat.KEY_BIT_RATE) ? f.getInteger(android.media.MediaFormat.KEY_BIT_RATE) / 1000.0
+          : seconds > 0 ? size * 8 / seconds / 1000 : 0;
+        boolean lossless = lossless(mime);
+        if (sourceCodec != null && !sourceCodec.matches("|none|null") && !lossless(sourceCodec)) {
+          if (lossless && sourceKbps <= 0) return "";
+          if (sourceKbps > 0 && (lossless || sourceKbps < kbps)) kbps = sourceKbps;
+          lossless = false;
+        }
+        if (lossless) return rate > 0 ? "lossless/" + rate : "";
+        return kbps > 0 ? "lossy/" + Math.round(kbps) : "";
+      }
+      return "";
+    } catch (Exception e) {
+      return "";
+    } finally {
+      ex.release();
+    }
   }
 
   void append(JSONArray items, String id, boolean album) throws Exception {

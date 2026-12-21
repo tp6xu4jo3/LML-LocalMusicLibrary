@@ -38,32 +38,39 @@ public class Home extends Activity {
     saving = true;
     generation++;
     io.execute(() -> {
+      Downloader.reset();
       boolean youtube = request.has("link"), picked = request.optBoolean("picked");
       Downloader downloader = youtube ? new Downloader(this, target, request) : null;
       String result = "已加入音樂庫";
+      boolean fine = false;
       try {
         if (youtube) {
           downloader.run();
           result = "下載完成，共 " + downloader.count + " 首";
+          fine = true;
         } else {
           if (request.optBoolean("demo")) runOnUiThread(() -> js("demoProgress(0)"));
           Imports imports = new Imports(this, target);
-          if (picked) result = imports.runFiles(files);
+          if (picked) result = imports.runFiles(files, request);
           else imports.run(request, files);
-          if (!picked || imports.imported > 0) target.save();
+          if (!picked || imports.imported + imports.duplicates > 0) target.save();
+          fine = imports.failed.isEmpty() && !imports.cancelled;
         }
+      } catch (Downloader.Cancelled stop) {
+        result = "已取消，已完成 " + (youtube ? downloader.count : 0) + " 首";
       } catch (Exception failure) {
         result = (youtube ? "下載失敗 · " + downloader.stage + " · " : "匯入未完成 · ") +
           (failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage());
       }
+      Downloader.reset();
       String note = result;
+      boolean ok = fine;
       runOnUiThread(() -> {
         saving = false;
         displayed = false;
         if (!isDestroyed()) {
-          if (youtube) js(
-            "downloadProgress(" + JSONObject.quote(note) + ",true," + note.startsWith("下載完成") + ")"
-          );
+          // Downloads and imports from the import window report in that window.
+          if (youtube || picked) js("downloadProgress(" + JSONObject.quote(note) + ",true," + ok + ")");
           else if (request.optBoolean("demo")) {
             if (note.startsWith("已加入")) js("demoProgress(100)");
             else js("demoProgress(-1," + JSONObject.quote(note) + ")");
@@ -81,6 +88,8 @@ public class Home extends Activity {
   }
 
   boolean loaded, active, saving, wants, displayed, screenOn;
+  // Files picked in the import window, kept until "開始匯入".
+  List<Uri> pickedFiles;
   int generation, ticks, checkTicks;
   boolean checking;
   volatile Spectrum spectrum;
@@ -382,6 +391,46 @@ public class Home extends Activity {
     displayed = true;
     int latest = library.latestUpdate();
     js("receive(" + library.db.toString() + "," + library.installed + "," + latest + "," + JSONObject.quote(library.versionName) + ")");
+    fillQuality();
+  }
+
+  // Songs from before 2.1.3 get their quality measured in the background; the results are
+  // saved in one short change, then the page shows the badges.
+  boolean filling;
+
+  void fillQuality() {
+    Library lib = library;
+    if (lib == null || filling || saving) return;
+    filling = true;
+    io.execute(() -> {
+      Map<String, String> found = new HashMap<>();
+      try {
+        JSONArray songs = lib.db.getJSONArray("tracks");
+        JSONObject files = lib.root.getJSONObject("files");
+        for (int i = 0; i < songs.length(); i++) {
+          JSONObject t = songs.getJSONObject(i);
+          if (t.has("quality")) continue;
+          String id = t.getString("id");
+          Uri doc = lib.docs.get(files.optString(id));
+          if (doc == null) continue;
+          String q = "";
+          try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(doc, "r")) {
+            q = Imports.quality(pfd.getFileDescriptor(), pfd.getStatSize(), "", 0);
+          } catch (Exception ignored) {}
+          found.put(id, q);
+        }
+      } catch (Exception ignored) {}
+      runOnUiThread(() -> {
+        filling = false;
+        if (found.isEmpty() || isDestroyed() || library != lib || saving) return;
+        change(() -> {
+          for (Map.Entry<String, String> e : found.entrySet()) {
+            JSONObject t = lib.live(e.getKey());
+            if (t != null && !t.has("quality")) t.put("quality", e.getValue());
+          }
+        });
+      });
+    });
   }
 
   interface Change {
@@ -442,15 +491,15 @@ public class Home extends Activity {
     }
     if (result != RESULT_OK || data == null) return;
     if (req == 4) {
+      // The import window's "選擇檔案": keep the files here and show their names there.
       List<Uri> picked = new ArrayList<>();
       if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) picked.add(data.getClipData().getItemAt(i).getUri());
       else if (data.getData() != null) picked.add(data.getData());
       if (picked.isEmpty()) return;
-      if (saving) { message("請等候目前的下載或匯入完成"); return; }
-      message("正在匯入 " + picked.size() + " 個檔案…");
-      try {
-        download(new JSONObject().put("picked", true), picked);
-      } catch (Exception ignored) {}
+      pickedFiles = picked;
+      JSONArray names = new JSONArray();
+      for (Uri uri : picked) names.put(Imports.displayName(getContentResolver(), uri));
+      js("filesPicked(" + names + ")");
       return;
     }
     Uri u = data.getData();
@@ -614,10 +663,31 @@ public class Home extends Activity {
       case "download":
         download(data, null);
         break;
-      case "import":
+      case "cancelDownload":
+        if (saving) Downloader.cancel();
+        break;
+      case "pauseDownload":
+        Downloader.pause(saving && "pause".equals(data.optString("mode")));
+        js("downloadPausedChanged(" + Downloader.paused + ")");
+        break;
+      case "pickFiles":
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
           .setType("audio/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 4);
         break;
+      case "importFiles": {
+        if (saving) {
+          message("請等候目前的下載或匯入完成");
+          break;
+        }
+        if (pickedFiles == null || pickedFiles.isEmpty()) {
+          js("downloadProgress('請先選擇檔案',true,false)");
+          break;
+        }
+        List<Uri> chosen = pickedFiles;
+        pickedFiles = null;
+        download(data.put("picked", true), chosen);
+        break;
+      }
       case "exportLyrics":
         pendingLyricsExport = data.getString("value");
         startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)

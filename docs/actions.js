@@ -369,12 +369,24 @@ function action(a, i, anchor) {
       syncPhone('update')
       break
     case 'download':
-      // Same choices as the phones: download from YouTube Music, or add files from this computer.
-      if (anchor) actionPopup(anchor, [['YouTube Music 下載', downloads], ['從檔案匯入', () => send('importFiles')]])
+      // Same choices as the phones: download from a link, or add files from this computer.
+      if (anchor) actionPopup(anchor, [['下載音樂', downloads], ['從檔案匯入', () => downloads(true)]])
       else downloads()
       break
     case 'fetch':
       submitDownload()
+      break
+    case 'pickFiles':
+      send('pickFiles')
+      break
+    case 'importStart':
+      submitImport()
+      break
+    case 'pauseDownload':
+      togglePause()
+      break
+    case 'cancelDownload':
+      cancelDownload()
       break
   }
 }

@@ -32,6 +32,52 @@ final class Downloader {
     script = new File(root, "yt-dlp-20261212");
   }
 
+  // Pause for downloads and imports: SIGSTOP holds the running Python (yt-dlp) and SIGCONT lets it
+  // go on; the next song, link or file waits in hold() until "繼續".
+  static volatile boolean paused, cancelled;
+  static int pid;
+
+  // "取消": SIGKILL ends the running Python and anything paused wakes to find the work cancelled.
+  // Songs already in the library stay; the one being written finishes first.
+  static final class Cancelled extends IOException {
+    Cancelled() {
+      super("已取消");
+    }
+  }
+
+  static synchronized void cancel() {
+    cancelled = true;
+    if (pid > 0) android.os.Process.sendSignal(pid, 9);
+    paused = false;
+    Downloader.class.notifyAll();
+  }
+
+  static synchronized void reset() {
+    cancelled = paused = false;
+    Downloader.class.notifyAll();
+  }
+
+  static synchronized void pause(boolean on) {
+    if (cancelled) on = false;
+    if (paused == on) return;
+    paused = on;
+    if (pid > 0) android.os.Process.sendSignal(pid, on ? 19 : 18);
+    if (!on) Downloader.class.notifyAll();
+  }
+
+  static synchronized void hold() throws InterruptedException, IOException {
+    while (paused) Downloader.class.wait();
+    if (cancelled) throw new Cancelled();
+  }
+
+  // The Python now running, or 0; one started while paused is held at once, and one started while
+  // cancelling is ended at once.
+  static synchronized void running(int id) {
+    pid = id;
+    if (id > 0 && cancelled) android.os.Process.sendSignal(id, 9);
+    else if (id > 0 && paused) android.os.Process.sendSignal(id, 19);
+  }
+
   void status(String text) {
     home.runOnUiThread(() -> home.js("downloadProgress(" + JSONObject.quote(text) + ")"));
   }
@@ -152,14 +198,20 @@ final class Downloader {
   File convert(File job, File input, String fmt, String codec) throws Exception {
     boolean copy = false;
     if (fmt.equals("best")) {
+      String name = input.getName();
+      boolean audioFile = name.matches(".*[.](opus|m4a|mp3|flac|wav|ogg|aac)");
       if ("opus".equals(codec)) {
-        if (input.getName().endsWith(".opus")) return input;
+        if (name.endsWith(".opus")) return input;
         fmt = "opus";
         copy = true;
-      } else if (input.getName().endsWith(".mp4")) {
+      } else if (audioFile) return input;
+      else if ("aac".equals(codec) || codec.startsWith("mp4a")) {
         fmt = "m4a";
-        copy = "aac".equals(codec) || codec.startsWith("mp4a");
-      } else return input;
+        copy = true;
+      } else if (codec.equals("mp3") || codec.equals("flac") || codec.equals("vorbis")) {
+        fmt = codec;
+        copy = true;
+      } else fmt = "m4a";
       unpack("ffmpeg", "ffmpeg", FF);
     }
     Map<String, String> codecs = new HashMap<>();
@@ -192,14 +244,45 @@ final class Downloader {
     return output;
   }
 
+  List<String> failed = new ArrayList<>();
+  int links = 1, link = 1;
+
+  // One link per line, downloaded in turn. The request keeps the album or playlist the first
+  // link made (Imports.accept sets its target), so every link of the batch goes into it.
   void run() throws Exception {
-    String url = request.getString("link"), format = request.getString("format");
+    LinkedHashSet<String> list = new LinkedHashSet<>();
+    for (String s : request.getString("link").split("\\s+")) if (!s.trim().isEmpty()) list.add(s.trim());
+    if (list.isEmpty()) throw new IOException("請貼上連結");
+    links = Math.min(list.size(), 50);
+    for (String url : list) {
+      if (link > links) break;
+      hold();
+      try {
+        one(url);
+      } catch (Exception e) {
+        if (cancelled) throw new Cancelled();
+        failed.add((links > 1 ? "第 " + link + " 個連結：" : "") + e.getMessage());
+      }
+      link++;
+    }
+    if (!failed.isEmpty()) {
+      String text = String.join("\n", failed.subList(0, Math.min(5, failed.size())));
+      if (failed.size() > 5) text += "\n…另有 " + (failed.size() - 5) + " 個連結失敗";
+      if (count == 0) throw new IOException(text);
+      throw new IOException("已完成 " + count + " 首；" + text);
+    }
+  }
+
+  String prefix() {
+    return links > 1 ? "第 " + link + "/" + links + " 個連結 · " : "";
+  }
+
+  void one(String url) throws Exception {
+    String format = request.getString("format");
     Uri uri = Uri.parse(url);
-    if (
-      !"https".equals(uri.getScheme()) ||
-      uri.getHost() == null ||
-      !uri.getHost().matches("([a-zA-Z0-9-]+\\.)*youtube\\.com|youtu\\.be")
-    ) throw new IOException("請貼上 YouTube Music 或 YouTube 連結");
+    if (!"https".equals(uri.getScheme()) || uri.getHost() == null || url.contains("\""))
+      throw new IOException("請貼上 https:// 開頭的連結");
+    int start = count;
     root.mkdirs();
     unpack("library", "python", PY);
     if (!format.equals("best")) unpack("ffmpeg", "ffmpeg", FF);
@@ -226,11 +309,11 @@ final class Downloader {
           "--max-filesize",
           "512M",
           "-f",
-          "bestaudio/best[ext=mp4]",
+          "bestaudio/best",
           "-o",
           "%(id)s.%(ext)s",
           "--print",
-          "after_move:LML%(.{filepath,title,artist,uploader,playlist_title,album,id,duration,acodec})j"
+          "after_move:LML%(.{filepath,title,artist,uploader,playlist_title,album,id,duration,acodec,abr,extractor_key})j"
         )
       );
       if ("Singles".equals(request.getString("kind"))) Collections.addAll(
@@ -243,15 +326,22 @@ final class Downloader {
       Collections.addAll(args, "--", url);
       stage = "取得音訊";
       status("正在取得音訊資訊…");
-      Process p = start(job, args);
+      // The shell prints its own id, then becomes Python under that id, so pause can signal it.
+      List<String> wrapped = new ArrayList<>(Arrays.asList("/system/bin/sh", "-c", "echo LMLPID$$; exec \"$@\"", "sh"));
+      wrapped.addAll(args);
+      Process p = start(job, wrapped);
       String error = "", detail = "";
       try (BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"))) {
         String line;
         while ((line = reader.readLine()) != null) {
+          if (line.startsWith("LMLPID")) {
+            try { running(Integer.parseInt(line.substring(6).trim())); } catch (NumberFormatException ignored) {}
+            continue;
+          }
           if (line.startsWith("LML_PROGRESS")) {
             String value = line.substring("LML_PROGRESS".length()).replace("%", "").trim();
             if (value.matches("[0-9]+([.][0-9]+)?")) {
-              String note = "第 " + (count + 1) + " 首 · " + value + "%";
+              String note = prefix() + "第 " + (count - start + 1) + " 首 · " + value + "%";
               home.runOnUiThread(() -> home.js("downloadProgress(" + JSONObject.quote(note) + ",false,false," + Double.parseDouble(value) + ")"));
             }
             continue;
@@ -264,11 +354,12 @@ final class Downloader {
           JSONObject meta = new JSONObject(line.substring(3));
           File input = new File(job, new File(meta.getString("filepath")).getName());
           if (!input.isFile()) throw new IOException("找不到音檔");
-          status("第 " + (count + 1) + " 首 · " + meta.optString("title"));
+          hold();
+          status(prefix() + "第 " + (count - start + 1) + " 首 · " + meta.optString("title"));
           stage = "轉換音訊";
           File media = convert(job, input, format, meta.optString("acodec", ""));
           stage = "寫入曲庫";
-          status("正在寫入曲庫 · " + meta.optString("title"));
+          status(prefix() + "正在寫入曲庫 · " + meta.optString("title"));
           new Imports(home, lib).accept(request, meta, media);
           lib.save();
           count++;
@@ -277,10 +368,11 @@ final class Downloader {
           media.delete();
         }
         int code = p.waitFor();
-        if (count == 0) throw new IOException("yt-dlp (" + code + ") " +
+        if (count == start) throw new IOException("yt-dlp (" + code + ") " +
           (!error.isEmpty() ? error : detail.isEmpty() ? "請確認連結與歌曲是否公開" : detail));
-        if (code != 0) throw new IOException("已完成 " + count + " 首，部分歌曲無法下載");
+        if (code != 0) throw new IOException("已完成 " + (count - start) + " 首，部分歌曲無法下載");
       } finally {
+        running(0);
         p.destroy();
       }
     } finally {

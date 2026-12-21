@@ -48,12 +48,13 @@ function cleanArtist(name) {
 }
 // Video titles name the artist too: "ヨルシカ - 晩餐歌", "ヨルシカ「晩餐歌」". Keep the part that is not the artist.
 function dropArtist(title, artist) {
-  const quoted = title.match(/[「『](.+?)[」』]/)
+  // Also 【】 and quotes: "周杰倫【晴天】", "NewJeans (뉴진스) 'Ditto'".
+  const quoted = title.match(/[「『【](.+?)[」』】]|(?<=^|\s|\))['‘"“](.+?)['’"”](?=\s|$)/)
   if (quoted) {
     const outside = lyricKey(title.replace(quoted[0], ' '))
-    if (!outside || (artist && lyricKey(artist).includes(outside))) title = quoted[1]
+    if (!outside || (artist && lyricKey(artist).includes(outside))) title = quoted[1] || quoted[2]
   }
-  const parts = title.split(/\s+[-–—|]\s+|\s*[｜]\s*/)
+  const parts = title.split(/\s+[-–—|/]\s+|\s*[｜／]\s*/)
   if (parts.length > 1 && artist) {
     const rest = parts.filter((p) => lyricKey(p) !== lyricKey(artist) && !lyricKey(artist).includes(lyricKey(p)))
     if (rest.length && rest.length < parts.length) title = rest.join(' ')
@@ -84,18 +85,36 @@ function lyricQuery(song) {
     .replace(/[\[［(（【]\s*[\]］)）】]/g, ' ').replace(/\s+/g, ' ').trim(), artist)
   return { title: title || String(song?.title || song?.name || ''), artist }
 }
-// The name a downloaded song keeps. Gentler than lyricQuery: only brackets that hold video tags
-// go, so "(Acoustic ver.)" or "[feat. X]" stay.
-const videoTag = 'official|music\\s*video|m\\/v|\\bmv\\b|\\bpv\\b|lyrics?|audio|video|visuali[sz]er|動態歌詞|歌詞|官方|完整版|高音質|\\b4k\\b|\\bhd\\b'
+// The name a downloaded song keeps. Gentler than lyricQuery: a bracket goes only when it holds
+// video tags, and words that name a version stay, so "(Official Live Video)" becomes "(Live)"
+// while "(Acoustic ver.)" or "[feat. X]" are left alone.
+const videoTag =
+  'official|music\\s*video|m\\/v|\\bmv\\b|\\bpv\\b|lyrics?|audio|video|visuali[sz]er|special\\s*clip|teaser|' +
+  '動態歌詞|歌詞版?|官方|公式|完整版|高音質|高畫質|高画質|中字|中文字幕|字幕|ミュージックビデオ|뮤직비디오|' +
+  '\\b4k\\b|\\bhd\\b|\\bhq\\b|\\b\\d{3,4}p\\b'
 const videoTags = new RegExp('【[^】]*(' + videoTag + ')[^】]*】|[\\[［][^\\]］]*(' + videoTag + ')[^\\]］]*[\\]］]|[(（][^)）]*(' + videoTag + ')[^)）]*[)）]', 'gi')
+const versionWord = /\b(live|acoustic|remix|mix|edit|cover|ver\.?|version|feat\.?|ft\.?|prod\.?|inst(rumental)?|karaoke|tv\s*size|short|full|remaster(ed)?|demo|unplugged)\b|現場|現場版|翻唱|伴奏|純音樂|弾いてみた|歌ってみた/i
+const tagWords = new RegExp('(' + videoTag + ')', 'gi')
+// Outside brackets: tags as words, or glued to the title in CJK ("晴天官方MV").
+const looseTags = [
+  /\b(official\s+(live\s+)?(music\s+|performance\s+|lyrics?\s+)?video|official\s+(audio|visuali[sz]er|mv|m\/v|pv)|(lyrics?|music|performance)\s+video|special\s+clip)\b/gi,
+  /(官方|公式|完整版|高畫質|高画質|中字)*\s*(\bmv\b|\bpv\b|m\/v|(?<=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}])(mv|pv))(?=\s|$|[-–—|｜「『/／]|[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}])/giu,
+  /(^|\s)(官方|公式|中字|中文字幕|歌詞版|動態歌詞|高畫質|高画質|高音質|lyrics?(\s*歌詞)?|歌詞|4k|hd|hq|\d{3,4}p|ミュージックビデオ|뮤직비디오)(?=\s|$)/giu,
+]
+const fullWidth = (s) => s.replace(/[Ａ-Ｚａ-ｚ０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
 function tidyTitle(song) {
   const original = String(song?.title || song?.name || '').trim()
   const artist = cleanArtist(song?.artist === '本機音樂' ? '' : song?.artist)
-  let title = original.replace(videoTags, ' ')
-    .replace(/\b(official\s+(music\s+)?video|official\s+audio|lyrics?\s+video|music\s+video)\b/gi, ' ')
-    .replace(/(^|\s)(mv|pv|m\/v)(?=\s|[「『]|$)/gi, ' ').replace(/[\[［(（【]\s*[\]］)）】]/g, ' ')
-    .replace(/\s+/g, ' ').trim()
-  title = dropArtist(title, artist).replace(/^[\s\-–—|｜]+|[\s\-–—|｜]+$/g, '').trim()
+  let title = fullWidth(original)
+    // Trailing hashtags: "晴天 #周杰倫 #MV".
+    .replace(/(\s+#[^\s#]+)+\s*$/u, '')
+    .replace(videoTags, (group) => {
+      const inner = group.slice(1, -1).replace(tagWords, ' ').replace(/\s+/g, ' ').trim()
+      return versionWord.test(inner) ? ' ' + group[0] + inner + group[group.length - 1] + ' ' : ' '
+    })
+  for (const tag of looseTags) title = title.replace(tag, ' ')
+  title = title.replace(/[\[［(（【]\s*[\]］)）】]/g, ' ').replace(/\s+/g, ' ').trim()
+  title = dropArtist(title, artist).replace(/^[\s\-–—|｜/／]+|[\s\-–—|｜/／]+$/g, '').trim()
   return title || original
 }
 // After a download: tidy the new songs' names, saved like any edit. Returns whether it saved.

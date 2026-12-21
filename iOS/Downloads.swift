@@ -6,6 +6,21 @@ final class Downloads {
     typealias Record = [String: Any]
     private let worker = DispatchQueue(label:"local.lml.download")
     private var busy = false
+    // The running job's folder: "暫停" puts a pause file in it, which the Python hook waits on.
+    private var job:URL?
+    var running:Bool {busy}
+    // "取消": a cancel file, which the Python hook stops at; songs already finished still come in.
+    func cancel() {
+        guard let job=job else {return}
+        FileManager.default.createFile(atPath:job.appendingPathComponent("cancel").path,contents:Data())
+        try? FileManager.default.removeItem(at:job.appendingPathComponent("pause"))
+    }
+    func pause(_ on:Bool) {
+        guard let job=job else {return}
+        let flag=job.appendingPathComponent("pause")
+        if on {FileManager.default.createFile(atPath:flag.path,contents:Data())}
+        else {try? FileManager.default.removeItem(at:flag)}
+    }
 
     func start(_ request:Record, root:URL, notify:@escaping (String,[Any])->Void, commit:@escaping (URL)throws->Void) {
         guard !busy else {return}
@@ -15,6 +30,7 @@ final class Downloads {
             try JSONSerialization.data(withJSONObject:request).write(to:job.appendingPathComponent("request.json"))
         } catch {notify("downloadProgress",["無法建立下載工作",true,false]);return}
         busy=true
+        self.job=job
         // Ask iOS for time to finish when the app is sent to the background mid-download.
         var task=UIBackgroundTaskIdentifier.invalid
         task=UIApplication.shared.beginBackgroundTask(withName:"LML download") {
@@ -23,11 +39,14 @@ final class Downloads {
         }
         let timer=Timer.scheduledTimer(withTimeInterval:0.5,repeats:true){ _ in
             if let raw=try? String(contentsOf:job.appendingPathComponent("progress"),encoding:.utf8),let percent=Int(raw){
-                notify("downloadProgress",["正在下載",false,false,percent])
+                let link=(try? String(contentsOf:job.appendingPathComponent("link"),encoding:.utf8)) ?? ""
+                let many=link.split(separator:"/").last.map{$0 != "1"} ?? false
+                notify("downloadProgress",[(many ? "第 \(link) 個連結 · " : "")+"正在下載",false,false,percent])
             }
         }
         worker.async {
             let status=lml_download(Bundle.main.bundlePath,job.path)
+            Downloads.takeAudio(job)
             DispatchQueue.main.async {
                 defer {
                     try? FileManager.default.removeItem(at:job)
@@ -35,13 +54,77 @@ final class Downloads {
                 }
                 timer.invalidate()
                 self.busy=false
+                self.job=nil
                 do {
                     guard status==0 || FileManager.default.fileExists(atPath:job.appendingPathComponent("result.json").path) else {throw NSError(domain:"LML",code:1,userInfo:[NSLocalizedDescriptionKey:"Python 啟動失敗"])}
                     try commit(job)
-                    notify("downloadProgress",["下載完成",true,true,100])
+                    // Some links of a batch may have failed while others came in.
+                    let result=(try? JSONSerialization.jsonObject(with:Data(contentsOf:job.appendingPathComponent("result.json")))) as? Record
+                    let failed=result?["failed"] as? [String] ?? [], songs=(result?["songs"] as? [Any])?.count ?? 0
+                    if result?["cancelled"] as? Bool == true {notify("downloadProgress",["已取消，已完成 \(songs) 首",true,false])}
+                    else if failed.isEmpty {notify("downloadProgress",["下載完成，共 \(songs) 首",true,true,100])}
+                    else {notify("downloadProgress",["已完成 \(songs) 首；"+failed.prefix(5).joined(separator:"\n"),true,false])}
                 } catch {notify("downloadProgress",[error.localizedDescription,true,false])}
             }
         }
+    }
+    // A site with only an MP4 or MOV video: its audio track is copied out, unchanged, into an M4A.
+    // Runs on the download thread, before the songs are merged.
+    static func takeAudio(_ job:URL) {
+        let resultURL=job.appendingPathComponent("result.json")
+        guard let data=try? Data(contentsOf:resultURL),
+              var result=(try? JSONSerialization.jsonObject(with:data)) as? Record,
+              var songs=result["songs"] as? [[String:String]] else {return}
+        var failed=result["failed"] as? [String] ?? []
+        songs=songs.compactMap { song in
+            guard let file=song["file"], ["mp4","mov"].contains((file as NSString).pathExtension.lowercased()) else {return song}
+            let input=job.appendingPathComponent(file), output=input.deletingPathExtension().appendingPathExtension("m4a")
+            let asset=AVURLAsset(url:input), mix=AVMutableComposition()
+            guard let source=asset.tracks(withMediaType:.audio).first,
+                  let track=mix.addMutableTrack(withMediaType:.audio,preferredTrackID:kCMPersistentTrackID_Invalid),
+                  (try? track.insertTimeRange(CMTimeRange(start:.zero,duration:asset.duration),of:source,at:.zero)) != nil,
+                  let export=AVAssetExportSession(asset:mix,presetName:AVAssetExportPresetPassthrough) else {
+                failed.append((song["title"] ?? file)+"：影片裡沒有可用的音訊")
+                return nil
+            }
+            export.outputURL=output
+            export.outputFileType = .m4a
+            let done=DispatchSemaphore(value:0)
+            export.exportAsynchronously {done.signal()}
+            done.wait()
+            try? FileManager.default.removeItem(at:input)
+            guard export.status == .completed else {
+                failed.append((song["title"] ?? file)+"：無法取出音訊")
+                return nil
+            }
+            var next=song
+            next["file"]=output.lastPathComponent
+            return next
+        }
+        result["songs"]=songs
+        result["failed"]=failed
+        if songs.isEmpty {result["error"]=failed.prefix(5).joined(separator:"\n")}
+        if let out=try? JSONSerialization.data(withJSONObject:result) {try? out.write(to:resultURL)}
+    }
+    // "lossless/44100" or "lossy/160" (sample rate or kbps); the page turns it into a badge. A
+    // download is bounded by its source: a lossy stream saved losslessly is still only as good as it.
+    static func quality(_ url:URL,sourceCodec:String="",sourceKbps:Double=0) -> String {
+        guard let file=try? AVAudioFile(forReading:url) else {return ""}
+        let format=file.fileFormat.streamDescription.pointee
+        let rate=format.mSampleRate
+        let seconds=rate>0 ? Double(file.length)/rate : 0
+        let size=(try? FileManager.default.attributesOfItem(atPath:url.path)[.size] as? NSNumber)?.doubleValue ?? 0
+        var kbps=seconds>0 ? size*8/seconds/1000 : 0
+        var lossless=[kAudioFormatFLAC,kAudioFormatAppleLossless,kAudioFormatLinearPCM].contains(format.mFormatID)
+        let codec=sourceCodec.lowercased()
+        let sourceLossless=["flac","alac","wavpack","ape","tta"].contains(codec) || codec.hasPrefix("pcm_")
+        if !["","none","null"].contains(codec) && !sourceLossless {
+            if lossless && sourceKbps<=0 {return ""}
+            if sourceKbps>0 && (lossless || sourceKbps<kbps) {kbps=sourceKbps}
+            lossless=false
+        }
+        if lossless {return rate>0 ? "lossless/\(Int(rate))" : ""}
+        return kbps>0 ? "lossy/\(Int(kbps.rounded()))" : ""
     }
     // Returns the new library and the audio files moved into the library folder, so the caller
     // can remove exactly those files when the library cannot be saved.
@@ -55,14 +138,16 @@ final class Downloads {
         let artist=request["artist"] as? String ?? ""
         do {
         for song in songs {
-            guard let video=song["video"],video.range(of:"^[A-Za-z0-9_-]{11}$",options:.regularExpression) != nil else {continue}
+            guard let video=song["video"], !video.isEmpty, let file=song["file"],
+                  !file.contains("/"), !file.hasPrefix(".") else {continue}
             if let old=tracks.first(where:{$0["video"] as? String == video}),let key=old["id"] as? String {ids.append(key);continue}
-            let url=job.appendingPathComponent(video+".m4a")
+            let url=job.appendingPathComponent(file)
             let audio=try AVAudioPlayer(contentsOf:url)
+            let quality=Downloads.quality(url,sourceCodec:song["acodec"] ?? "",sourceKbps:Double(song["abr"] ?? "") ?? 0)
             let key=UUID().uuidString
             try FileManager.default.moveItem(at:url,to:root.appendingPathComponent(key))
             moved.append(root.appendingPathComponent(key))
-            tracks.append(["id":key,"title":song["title"] ?? video,"artist":artist.isEmpty ? song["artist"] ?? "" : artist,"seconds":audio.duration,"video":video])
+            tracks.append(["id":key,"title":song["title"] ?? video,"artist":artist.isEmpty ? song["artist"] ?? "" : artist,"seconds":audio.duration,"video":video,"quality":quality])
             ids.append(key)
         }
         } catch {

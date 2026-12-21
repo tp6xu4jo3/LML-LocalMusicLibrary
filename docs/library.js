@@ -393,6 +393,7 @@ function rows(arr, compact = false, action = 'row') {
               esc(s.album.title) +
               '</span>'
             : '') +
+          qualityBadge(s.quality) +
           '<time>' +
           time(s.seconds) +
           '</time>' +

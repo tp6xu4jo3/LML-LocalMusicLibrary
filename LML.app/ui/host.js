@@ -49,6 +49,8 @@ function onHostMessage({ data: d }) {
     document.body.classList.toggle('inMini', d.mini)
     return
   }
+  if (d.picked) return filesPicked(d.picked)
+  if (typeof d.downloadPaused === 'boolean') return downloadPausedChanged(d.downloadPaused)
   if (d.notice) return toast(d.notice)
   if (d.renamedArtist) {
     homePins.renameArtist(d.renamedArtist,d.newName)
@@ -114,13 +116,13 @@ function onHostMessage({ data: d }) {
   }
   if (d.done || d.failure) {
     busy = false
+    downloadPaused = downloadCancelling = false
     batchLabel = ''
     downloadState = downloadSummary(d)
     if ($('#status') && modal.open) {
       $('dialog fieldset').hidden = false
-      $('[data-a=fetch]').hidden = false
       $('dialog fieldset').disabled = false
-      $('[data-a=fetch]').disabled = false
+      modal.querySelectorAll('[data-a=fetch],[data-a=importStart]').forEach((b) => (b.hidden = b.disabled = false))
     } else
       toast(
         d.failure
@@ -134,14 +136,23 @@ function onHostMessage({ data: d }) {
     batchLabel = d.total ? d.position + '/' + d.total : ''
     downloadState = progressText(d)
   }
-  if ($('#status')) $('#status').textContent = downloadState
+  if ($('#status')) $('#status').textContent = pausedText(downloadState)
   const bar=$('#downloadProgressBar')
   if(bar){
     bar.hidden=!busy && !d.done && !d.failure
-    if(d.done && !d.failure)bar.value=100
-    else if(d.total>1)bar.value=Math.min(99,100*Math.max(0,d.position-1)/d.total)
+    // A failed download stops the bar where it was, in red, instead of running on.
+    // A cancelled one stops there too, in grey.
+    bar.classList.toggle('failed', !!d.failure && !d.cancelled)
+    bar.classList.toggle('cancelled', !!d.cancelled)
+    // The song's own percent, when yt-dlp gives one, moves the bar within its share of the batch.
+    const part=d.percent>=0?Math.min(1,d.percent/100):0
+    if(d.failure){if(!bar.hasAttribute('value'))bar.value=100}
+    else if(d.done)bar.value=100
+    else if(d.total>1)bar.value=Math.min(99,100*(Math.max(0,d.position-1)+part)/d.total)
+    else if(d.percent>=0)bar.value=Math.min(99,d.percent)
     else bar.removeAttribute('value')
   }
+  showPause()
   $('.get').classList.toggle('active', busy)
   $('.get').lastChild.textContent = batchLabel || '下載'
   $('.get').title = busy ? downloadState : '下載音樂'

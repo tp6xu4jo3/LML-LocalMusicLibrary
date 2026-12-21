@@ -20,6 +20,7 @@ const paths = {
   x: 'M5 5l14 14M5 19L19 5',
   plus: 'M12 4v16M4 12h16',
   upload: 'M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5',
+  folder: 'M3 6.5V19h18V8.5h-9l-2-2z',
   collapse: 'M5 9l7 7 7-7',
   download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
   queue: 'M3 5h18M3 12h10M3 19h10M17 11l5 4-5 4z',
@@ -49,6 +50,21 @@ const esc = (s) =>
   String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;').replaceAll('>', '&gt;')
 
 const time = (s) => Math.floor((s || 0) / 60) + ':' + String(Math.floor((s || 0) % 60)).padStart(2, '0')
+// The badge left of a song's length, from the quality each platform measures ("lossless/44100",
+// "lossy/160"). Lossy audio shows its tier, rounded down with a little slack so 158k reads 160k;
+// lossless shows CD, or Hi-Res from 88.2kHz up.
+const qualityTiers = [96, 128, 160, 192, 256, 320]
+function qualityBadge(q) {
+  const m = /^(lossless|lossy)\/(\d+)$/.exec(q || '')
+  if (!m) return ''
+  const n = +m[2]
+  if (m[1] === 'lossless')
+    return n >= 88200
+      ? '<span class="quality hires" title="無損 · ' + n / 1000 + ' kHz">Hi-Res</span>'
+      : '<span class="quality cd" title="無損 · ' + n / 1000 + ' kHz">CD</span>'
+  const tier = qualityTiers.filter((t) => n * 1.05 >= t).pop() || Math.max(8, Math.round(n / 8) * 8)
+  return '<span class="quality" title="有損 · 平均約 ' + n + ' kbps">' + tier + 'k</span>'
+}
 const btn = (a, k, t = '', c = '', v = '') =>
   '<button class="' + c + '" title="' + t + '" data-a="' + a + '" data-v="' + v + '">' + icon(k) + '</button>'
 const artCache = []
@@ -683,7 +699,7 @@ function editMetadata(type, ids, preview) {
     (song?field('藝人','metaArtist',common('artist'),'留空保留原藝人')+
     field('專輯','metaAlbum',album,!single||albumsForSong.length>1?'保留原專輯，輸入名稱即可移動':'留空設為單曲'):'')+
     (single?'<small>原創封面</small><div class="coverGrid">'+picks+'</div>':'')+
-    '<p role="alert"></p><div class="editorActions">'+(single?'<button class="localImage">'+icon('download')+'從本機上傳</button>':'')+
+    '<p role="alert"></p><div class="editorActions">'+(single?'<button class="localImage">'+icon('download')+(artist?'上傳藝人圖片':'上傳'+label+'封面')+'</button>':'')+
     '<button class="pill">儲存</button></div></section>'
   if(mobile)show('編輯'+label,body)
   else dialog('編輯'+label,body)

@@ -4,8 +4,9 @@ const LML = {
   send(action,raw='{}') {window.webkit.messageHandlers.player.postMessage({action,...JSON.parse(raw)})},
   importAudio(){
     menu('加入音樂', [
-      ['YouTube Music 下載',()=>{downloads();document.querySelector('#format').innerHTML='<option value="best">自動最佳 · M4A</option>'}],
-      ['從檔案匯入',()=>this.send('import')]
+      // iPhone keeps the source's M4A, MP3, FLAC or WAV as it is; there is no converter.
+      ['下載音樂',()=>{downloads();document.querySelector('#format').innerHTML='<option value="best">自動最佳 · 保留原格式</option>'}],
+      ['從檔案匯入',()=>downloads(true)]
     ])
   },
   next:'',
