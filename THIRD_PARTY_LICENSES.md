@@ -58,7 +58,7 @@ LML 未修改上述 GPL 元件，使用的是上游發佈的原樣檔案。對�
 ## 服務
 
 - **LRCLIB**（[lrclib.net](https://lrclib.net/)）：找歌詞時呼叫其 API，只送出歌名、藝人與長度。LML 不散布 LRCLIB 的程式；歌詞的著作權屬原權利人。
-- **YouTube Music**：Windows 與 Android 版的分頁直接顯示官方網站。連結下載功能使用 yt-dlp；YouTube 禁止未經授權的下載，請見 [TERMS.md](TERMS.md)。YouTube 與 YouTube Music 是 Google LLC 的商標，LML 與 Google 無隸屬或合作關係。
+- **YouTube Music**：三個平台的分頁直接顯示官方網站。連結下載功能使用 yt-dlp；YouTube 禁止未經授權的下載，請見 [TERMS.md](TERMS.md)。YouTube 與 YouTube Music 是 Google LLC 的商標，LML 與 Google 無隸屬或合作關係。
 
 ## 說明
 

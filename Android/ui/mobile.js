@@ -725,8 +725,9 @@ function show(name, body, fn) {
   motion()
 }
 modal.onclose = motion
-// The YouTube Music tab. The Android app draws the site below this page (MusicTab.java) and slides it
-// in while the page's own part slides out. The page stays on top, so its windows open over the site.
+// The YouTube Music tab. The app draws the site below this page (MusicTab.java,
+// MusicTab.swift) and slides it in while the page's own part slides out. The page stays on top, so
+// its windows open over the site.
 const musicTop = () => Math.round($('header').getBoundingClientRect().height * devicePixelRatio)
 const musicFace = () =>
   inMusic

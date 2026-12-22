@@ -579,7 +579,7 @@ public class Home extends Activity {
       });
     }
 
-    // The YouTube Music tab. iPhones have no such method, so the page shows no button there.
+    // The YouTube Music tab. The page shows its button only where this method exists.
     @JavascriptInterface
     public void music(boolean on, int top) {
       runOnUiThread(() -> {

@@ -6,6 +6,7 @@ targets:
     deploymentTarget: '16.0'
     sources:
       - Player.swift
+      - MusicTab.swift
       - LMLIcon@2x.png
       - LMLIcon@3x.png
       - Catalog.swift

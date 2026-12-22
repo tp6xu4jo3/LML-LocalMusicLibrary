@@ -15,6 +15,10 @@ const LML = {
     this.send('visual',JSON.stringify({on:!!on}))
   },
   frame(){return this.next},
+  // The YouTube Music tab (MusicTab.swift). The page measures in device pixels, the app in points.
+  music(on,top){this.send('music',JSON.stringify({on,top:top/devicePixelRatio}))},
+  musicCover(on){this.send('musicCover',JSON.stringify({on}))},
+  musicBack(){this.send('musicBack')},
   cover(name){return name?.startsWith('data:image/jpeg;base64,') ? name : null},
   update(library,version){
     receive(library,undefined,undefined,version)

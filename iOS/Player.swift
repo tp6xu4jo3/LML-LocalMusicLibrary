@@ -10,6 +10,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     typealias Record = [String: Any]
     var window: UIWindow?
     private var view: WKWebView!
+    private var music: MusicTab!
     private var player: AVAudioPlayer?
     // LML's own volume, sent by the page when it loads and on every change; the iPhone's stays as it is.
     private var volume: Float = 1
@@ -38,10 +39,23 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         view.navigationDelegate = self
         let host = UIViewController()
         host.view.backgroundColor = .black
-        host.view.addSubview(view)
+        let pane = Pane()
+        pane.backgroundColor = UIColor(red: 10 / 255, green: 11 / 255, blue: 14 / 255, alpha: 1)
+        pane.clipsToBounds = true
+        host.view.addSubview(pane)
+        pane.addSubview(view)
+        pane.translatesAutoresizingMaskIntoConstraints = false
         view.translatesAutoresizingMaskIntoConstraints = false
+        music = MusicTab(pane: pane, page: view, message: { [weak self] in self?.call("toast",[$0]) },
+                         playing: { [weak self] in self?.player?.isPlaying == true },
+                         started: { [weak self] in
+            // The site took over: LML must not start again when it stops.
+            self?.resumeAfter = false
+            if self?.player?.isPlaying == true { self?.setPlaying(false) }
+        })
         let safe = host.view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([view.topAnchor.constraint(equalTo: safe.topAnchor),view.bottomAnchor.constraint(equalTo: safe.bottomAnchor),view.leftAnchor.constraint(equalTo: safe.leftAnchor),view.rightAnchor.constraint(equalTo: safe.rightAnchor)])
+        NSLayoutConstraint.activate([pane.topAnchor.constraint(equalTo: safe.topAnchor),pane.bottomAnchor.constraint(equalTo: safe.bottomAnchor),pane.leftAnchor.constraint(equalTo: safe.leftAnchor),pane.rightAnchor.constraint(equalTo: safe.rightAnchor),
+                                     view.topAnchor.constraint(equalTo: pane.topAnchor),view.bottomAnchor.constraint(equalTo: pane.bottomAnchor),view.leftAnchor.constraint(equalTo: pane.leftAnchor),view.rightAnchor.constraint(equalTo: pane.rightAnchor)])
         window = UIWindow(frame: UIScreen.main.bounds)
         window?.rootViewController = host
         window?.makeKeyAndVisible()
@@ -51,6 +65,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             self?.status()
             self?.analyze()
+            if UIApplication.shared.applicationState == .active { self?.music.watch() }
         }
         let controls = MPRemoteCommandCenter.shared()
         controls.playCommand.addTarget { _ in self.setPlaying(true); return .success }
@@ -88,6 +103,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     }
     private func setPlaying(_ on: Bool) {
         if on {
+            music.quiet()
             try? AVAudioSession.sharedInstance().setActive(true)
             player?.play()
         } else { player?.pause() }
@@ -109,6 +125,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         ready = false
+        music.drop()
         webView.reload()
     }
     private let appVersion = "v" + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
@@ -225,6 +242,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         guard tracks.contains(where:{$0["id"] as? String == id}), UUID(uuidString:id) != nil else { return }
         do {
             let audio=try AVAudioPlayer(contentsOf:root.appendingPathComponent(id))
+            music.quiet()
             try AVAudioSession.sharedInstance().setActive(true)
             player=audio
             current=id
@@ -431,6 +449,10 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
                 start(id)
                 if let ms=m["offset"] as? Double {seek(ms/1000)}
                 if m["paused"] as? Bool == true {setPlaying(false)}
+            // The YouTube Music tab.
+            case "music":music.show(m["on"] as? Bool ?? false,CGFloat(m["top"] as? Double ?? 0))
+            case "musicCover":music.cover(m["on"] as? Bool ?? false)
+            case "musicBack":music.back()
             case "visual":
                 visual=m["on"] as? Bool ?? false
                 analyze()
