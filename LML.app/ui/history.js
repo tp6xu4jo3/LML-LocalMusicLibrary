@@ -2,11 +2,23 @@
 // Desktop release notes, newest first. Android has a separate installation code.
 const releases = [
   [
+    '2.1.4',
+    '12-22',
+    'YouTube Music 分頁與音量旋鈕',
+    [
+      '電腦版頂列新增 YouTube Music 按鈕，按下後頁面左移，切到完整的 YouTube Music 網頁；按鈕變成 LML 標誌，再按一次滑回 LML。切回 LML 後網頁保持原狀。',
+      'LML 與 YouTube Music 不會同時出聲：一邊開始播放，另一邊自動暫停。在 YouTube Music 分頁按下載，視窗直接出現在網頁上；按搜尋、同步或關於，會先回到 LML。',
+      'Android 版在「下載」右邊也有同樣的 YouTube Music 按鈕與左右滑動的切換；返回鍵先回上一個網頁，沒有上一頁時回到 LML。',
+      '「關於」新增「使用條款」分頁，說明下載內容的授權要求與使用者責任。',
+      '手機歌曲模式的音量條改成音量按鈕：長按彈出環形旋鈕，手指逆時針轉變大聲、順時針變小聲，放開後收回；輕點可靜音或恢復。只調整 LML 的音量，不影響手機音量。',
+    ],
+  ],
+  [
     '2.1.3',
     '12-22',
     '多連結下載與音質標示',
     [
-      '下載不再只限 YouTube：推薦 YouTube Music，也支援 yt-dlp 能下載的其他網站。只有影片的網站會自動取出音訊。',
+      '下載支援更多網站。只有影片的網站會自動取出音訊。',
       '一次貼多個連結，一行一個，依序下載；選專輯或播放清單時全部放進同一個。失敗的連結會列出，其餘照常完成。',
       '歌曲時間左邊標示音質：有損以灰框標示位元率，無損以藍框標示 CD，88.2kHz 以上以金框標示 Hi-Res。從有損來源轉成無損格式的歌，仍依來源標示。',
       '下載後的曲名整理涵蓋更多寫法，例如「官方MV」「ＭＶ」「中字」「歌詞版」、日韓文標籤、HD／4K、「／」分隔的藝人與結尾的 hashtag；(Live)、(Remix)、[feat. X] 等版本資訊會保留。',
@@ -317,21 +329,32 @@ function aboutLicences(platform) {
     aboutLink('THIRD_PARTY_LICENSES.md', repoUrl + '/blob/main/THIRD_PARTY_LICENSES.md') + '</p></div>'
   )
 }
+// TERMS.md: a title, "## " headings and plain paragraphs, one block per blank line.
+function aboutTerms() {
+  const blocks = licenseData.terms.split(/\r?\n\s*\n/).slice(1)
+  return (
+    '<div class="terms">' +
+    blocks.map((b) => (b.startsWith('## ') ? '<h3>' + esc(b.slice(3).trim()) + '</h3>' : '<p>' + esc(b.trim()) + '</p>')).join('') +
+    '</div>'
+  )
+}
 function aboutBody() {
   return (
     '<div class="about"><div class="aboutTabs" role="tablist">' +
     '<button type="button" role="tab" data-tab="version" aria-selected="true">版本</button>' +
     '<button type="button" role="tab" data-tab="licences" aria-selected="false">授權</button>' +
+    '<button type="button" role="tab" data-tab="terms" aria-selected="false">使用條款</button>' +
     '</div><div class="aboutPane" role="tabpanel"></div></div>'
   )
 }
 // open(url) hands a link to the platform, which opens it in the browser.
-function wireAbout(root, version, open) {
+function wireAbout(root, version, open, first = 'version') {
   const pane = root.querySelector('.aboutPane'),
     tabs = [...root.querySelectorAll('.aboutTabs [data-tab]')]
   const showTab = (tab) => {
     tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === tab)))
-    pane.innerHTML = tab === 'version' ? aboutVersion(version) : aboutLicences(aboutPlatform())
+    pane.innerHTML = 
+      tab === 'version' ? aboutVersion(version) : tab === 'terms' ? aboutTerms() : aboutLicences(aboutPlatform())
     // Full texts are long, so each one is filled in only when its entry is opened.
     pane.querySelectorAll('details.licence').forEach((d) =>
       d.addEventListener('toggle', () => {
@@ -346,13 +369,13 @@ function wireAbout(root, version, open) {
     const link = e.target.closest('[data-url]')
     if (link) open(link.dataset.url)
   })
-  showTab('version')
+  showTab(first)
 }
 // Desktop: the hover button beside the logo.
-function showHistory() {
+function showHistory(tab) {
   // Prevent the dialog from restoring focus to the hover-only trigger.
   $('.aboutButton').blur()
   dialog('關於 LML', aboutBody())
-  wireAbout(modal, 'v' + releases[0][0], (url) => send('openLink', { url }))
+  wireAbout(modal, 'v' + releases[0][0], (url) => send('openLink', { url }), tab)
   modal.scrollTop = 0
 }

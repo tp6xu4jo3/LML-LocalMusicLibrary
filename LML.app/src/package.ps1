@@ -5,7 +5,7 @@ try{
  New-Item -ItemType Directory -Path "$dir/LML.app/ui","$dir/Music/Audio","$dir/Android" | Out-Null
  Copy-Item LML.exe $dir
  # Licence texts install beside LML.exe, as the third-party licences require.
- Copy-Item LICENSE,THIRD_PARTY_LICENSES.md $dir
+ Copy-Item LICENSE,TERMS.md,THIRD_PARTY_LICENSES.md $dir
  Copy-Item licenses "$dir/licenses" -Recurse
  Copy-Item LML.app/*.dll,LML.app/src/WebView2-*.txt "$dir/LML.app"
  Copy-Item LML.app/src/LML.ico "$dir/LML.app/LML-2-7.ico"

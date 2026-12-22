@@ -48,7 +48,8 @@ let current = '',
   position = 0,
   sampledAt = 0,
   duration = 0,
-  dragging = false
+  dragging = false,
+  inMusic = false
 let dialogAction,
   solo = false,
   hasService = false
@@ -69,6 +70,7 @@ function demoProgress(percent, error = '') {
   } else if(percent===100)splash.remove()
 }
 function intro(message) {
+  switchMusic(false)
   db = null
   footer.hidden = stage.hidden = true
   $('#tools').innerHTML = ''
@@ -114,7 +116,7 @@ function receive(data, installed, available, name) {
   pendingOrder = null
   remix()
   $('#tools').innerHTML =
-    button('search', 'search', '搜尋') + label('download', icon('download') + '下載', 'get')
+    button('search', 'search', '搜尋') + label('download', icon('download') + '下載', 'get') + musicButton()
   if (!tracks.has(current)) current = all[0] || ''
   if (!current) {
     stage.hidden = true
@@ -375,6 +377,12 @@ function back() {
     modal.close()
     return true
   }
+  if (inMusic) {
+    const pop = $('.actionPopup')
+    if (pop) pop.remove()
+    else LML.musicBack()
+    return true
+  }
   if (Lyrics.back()) return true
   if (stage.classList.contains('immersed')) {
     focusSong(false)
@@ -440,18 +448,36 @@ function initialPlay(action, id) {
   const target = id || order[(order.indexOf(current) + delta + order.length) % order.length]
   play(initialQueue(), target, random, action === 'toggle', order, action === 'jump')
 }
+// Redraws a bar for another song but leaves its buttons in the page, so a press that changes the
+// song keeps its bounce and a volume hold carries on.
+function redraw(bar, html, kept) {
+  const next = document.createElement('template')
+  next.innerHTML = html
+  const old = kept.map((q) => bar.querySelector(':scope > ' + q))
+  if (old.includes(null)) return void bar.replaceChildren(next.content)
+  for (const el of [...bar.children]) if (!old.includes(el)) el.remove()
+  let at = 0
+  for (const el of [...next.content.children]) {
+    if (kept.some((q) => el.matches(q))) at++
+    else bar.insertBefore(el, old[at] || null)
+  }
+}
 function now() {
   const t = tracks.get(current)
   if (!t) return
   setPattern(current)
   clearMotion()
-  footer.innerHTML =
+  redraw(
+    footer,
     label('expand', img(cover(t)) + songNames(t), 'now').replace('<button ', '<button id="now" ') +
     button('prev', 'prev', '上一首') +
     button('toggle', running ? 'pause' : 'play', '播放或暫停', 'white') +
     button('next', 'next', '下一首') +
-    '<progress max="1" value="0"></progress>'
-  stage.innerHTML =
+    '<progress max="1" value="0"></progress>',
+    ['[data-a=prev]', '[data-a=toggle]', '[data-a=next]'],
+  )
+  redraw(
+    stage,
     button('stageMore', 'more', '歌曲選項', 'round stageMore') +
     button('back', 'x', '收起', 'round') +
     '<canvas class="wave"></canvas><div class="scene">' +
@@ -479,11 +505,14 @@ function now() {
     '</div>' +
     '<div class="songLinks">' +
     button('queue', 'queue', '播放佇列') +
-    slide('LML 音量', 100, 'volume') +
+    volumeKnob() +
     button('lyrics', 'lyrics', '歌詞') +
-    '</div>'
+    '</div>',
+    ['.controls', '.songLinks'],
+  )
+  $$('[data-a=toggle]').forEach((b) => (b.innerHTML = icon(running ? 'pause' : 'play')))
   setVolume(volume, false)
-  bindSlide($('#stage .volume input'), (v) => setVolume(v / 100))
+  if (!$('#stage .volume').onpointerdown) bindKnob($('#stage .volume'))
   bindSlide(
     $('#stage .timeline input'),
     (v) => {
@@ -500,10 +529,10 @@ function now() {
   modes()
   motion()
 }
-// Song mode's bars: a round-ended track and fill. Holding one shows its dot and swells the bar.
-function slide(name, max, kind = '') {
+// Song mode's progress bar: a round-ended track and fill. Holding it shows its dot and swells it.
+function slide(name, max) {
   return (
-    '<span class="slide ' + kind + '"><i></i><b></b><input aria-label="' + name + '" type="range" min="0" max="' + max + '" value="0"></span>'
+    '<span class="slide"><i></i><b></b><input aria-label="' + name + '" type="range" min="0" max="' + max + '" value="0"></span>'
   )
 }
 function bindSlide(input, move, end = () => {}) {
@@ -525,12 +554,105 @@ let volume = Math.min(1, Math.max(0, +(localStorage.volume ?? 1) || 0)),
   volumeSent = false
 function setVolume(value, tell = true) {
   value = Math.round(value * 100) / 100
-  const bar = $('#stage .volume')
-  bar.style.setProperty('--pct', value * 100 + '%')
-  bar.querySelector('input').value = value * 100
+  const knob = $('#stage .volume')
+  if (knob) {
+    knob.style.setProperty('--v', value)
+    knob.setAttribute('aria-valuenow', Math.round(value * 100))
+    knob.querySelector('b').textContent = Math.round(value * 100)
+    const face = value ? 'sound' : 'mute'
+    if (knob.dataset.face !== face) knob.querySelector('i').innerHTML = icon((knob.dataset.face = face))
+  }
   if (!tell || value === volume) return
   localStorage.volume = volume = value
   send('volume', { value })
+}
+// The volume button: a tap mutes, a hold opens a ring around it with the gap on top. The ring's
+// left end is 0 and its right end 100%, so turning counterclockwise makes LML louder. The ring is
+// a thin line until the finger moves; then it thickens and shows its dot.
+const knobSweep = 280
+let knobUsed = 0
+function volumeKnob() {
+  return (
+    '<button class="volume" role="slider" aria-label="LML 音量" aria-valuemin="0" aria-valuemax="100">' +
+    '<span class="ring"><svg viewBox="0 0 120 120"><path d="M29.15 23.23A48 48 0 1 0 90.85 23.23" pathLength="100"/>' +
+    '<path class="fill" d="M29.15 23.23A48 48 0 1 0 90.85 23.23" pathLength="100"/>' +
+    '<g><circle cx="29.15" cy="23.23" r="8"/></g></svg><b></b></span><i></i></button>'
+  )
+}
+function toggleMute() {
+  if (volume) {
+    localStorage.volumeBefore = volume
+    setVolume(0)
+  } else setVolume(+localStorage.volumeBefore || 0.5)
+}
+function bindKnob(knob) {
+  let pointer = null, timer, x, y, angle, level, centre, pressed
+  const ring = knob.querySelector('.ring')
+  const open = () => {
+    clearTimeout(timer)
+    // Near the bottom of the screen the whole ring moves up enough to stay in view.
+    const box = knob.getBoundingClientRect(),
+      middle = box.top + box.height / 2,
+      lift = Math.max(0, middle + 62 - stage.getBoundingClientRect().bottom)
+    ring.style.setProperty('--lift', -lift + 'px')
+    centre = [box.left + box.width / 2, middle - lift]
+    level = volume
+    angle = null
+    knob.classList.add('open')
+  }
+  const close = () => {
+    clearTimeout(timer)
+    pointer = null
+    knobUsed = performance.now()
+    knob.classList.remove('open', 'turning')
+  }
+  knob.oncontextmenu = (e) => e.preventDefault()
+  knob.onpointerdown = (e) => {
+    if (pointer !== null || e.button !== 0) return
+    e.preventDefault()
+    pointer = e.pointerId
+    x = e.clientX
+    y = e.clientY
+    pressed = performance.now()
+    knob.setPointerCapture(pointer)
+    timer = setTimeout(open, 140)
+  }
+  knob.onpointermove = (e) => {
+    if (e.pointerId !== pointer) return
+    if (!knob.classList.contains('turning')) {
+      if (Math.hypot(e.clientX - x, e.clientY - y) < 8) return
+      if (!knob.classList.contains('open')) open()
+      knob.classList.add('turning')
+    }
+    // Only turning counts: the volume follows how far the finger went round, never where it is.
+    const dx = e.clientX - centre[0],
+      dy = e.clientY - centre[1]
+    if (Math.hypot(dx, dy) < 16) return void (angle = null)
+    const next = (Math.atan2(dy, dx) * 180) / Math.PI
+    if (angle !== null) {
+      const turned = ((angle - next + 540) % 360) - 180
+      level = Math.min(1, Math.max(0, level + turned / knobSweep))
+      setVolume(level)
+    }
+    angle = next
+  }
+  knob.onpointerup = (e) => {
+    if (e.pointerId !== pointer) return
+    // A slightly slow tap may already show the ring; it still counts as a tap.
+    const tapped = !knob.classList.contains('turning') && performance.now() - pressed < 280
+    close()
+    if (tapped) toggleMute()
+  }
+  knob.onpointercancel = knob.onlostpointercapture = (e) => {
+    if (e.pointerId === pointer) close()
+  }
+  knob.onkeydown = (e) => {
+    const step = { ArrowUp: 0.05, ArrowRight: 0.05, ArrowDown: -0.05, ArrowLeft: -0.05 }[e.key]
+    if (step) setVolume(Math.min(1, Math.max(0, volume + step)))
+    else if (e.key === 'Enter' || e.key === ' ') toggleMute()
+    else return
+    e.preventDefault()
+  }
 }
 function modes() {
   $('#stage [data-a=shuffle]').classList.toggle('active', random)
@@ -603,6 +725,54 @@ function show(name, body, fn) {
   motion()
 }
 modal.onclose = motion
+// The YouTube Music tab. The Android app draws the site below this page (MusicTab.java) and slides it
+// in while the page's own part slides out. The page stays on top, so its windows open over the site.
+const musicTop = () => Math.round($('header').getBoundingClientRect().height * devicePixelRatio)
+const musicFace = () =>
+  inMusic
+    ? '<img src="mark.png" alt="回到 LML">'
+    : musicIcon.replace('<svg ', '<svg role="img" aria-label="YouTube Music" ')
+const musicButton = () =>
+  LML.music ? '<button data-a="music" class="music">' + musicFace() + '</button>' : ''
+function switchMusic(on = !inMusic) {
+  if (on !== inMusic) LML.music(on, musicTop())
+}
+// The app says when the slide starts, so both halves move together.
+function musicShown(on) {
+  inMusic = on
+  if (on) placeMusicWait()
+  if (on) document.activeElement?.blur()
+  document.body.classList.add('seeThrough')
+  document.body.classList.toggle('inMusic', on)
+  for (const part of $$('main,footer,#stage,.selectionTools')) part.inert = on
+  const button = $('#tools .music')
+  if (button) button.innerHTML = musicFace()
+  motion()
+}
+if (LML.music) {
+  // Touches below the header go to the site, unless one of LML's windows is open over it.
+  let covered = false
+  const watch = new MutationObserver(() => {
+    const on = modal.open || !!$('.actionPopup')
+    if (on !== covered) LML.musicCover((covered = on))
+  })
+  watch.observe(document.body, { childList: true })
+  watch.observe(modal, { attributes: true, attributeFilter: ['open'] })
+  window.addEventListener('resize', () => {
+    if (!inMusic) return
+    placeMusicWait()
+    LML.music(true, musicTop())
+  })
+  // Downloads open over the site. The logo and search belong to LML and come back first.
+  document.addEventListener(
+    'click',
+    (e) => {
+      const a = inMusic && e.target.closest('header [data-a]')?.dataset.a
+      if (a && a !== 'music' && a !== 'download') switchMusic(false)
+    },
+    true,
+  )
+}
 function menu(name, items) {
   show(name, actionMenu(items.map(([name],i)=>({name,i})),({name,i},style)=>label('option',esc(name),style,i)), (i) => {
     modal.close()
@@ -900,6 +1070,7 @@ document.onclick = (e) => {
     if (
       !stage.hidden &&
       stage.contains(e.target) &&
+      performance.now() - knobUsed > 400 &&
       !e.target.closest('input,button,img,.meta,.timeline,.controls,.verses')
     )
       focusSong(!stage.classList.contains('immersed'))
@@ -922,10 +1093,12 @@ document.onclick = (e) => {
     setTimeout(() => badge.remove(), 2600)
     return
   }
-  if (b.dataset.a === 'about') {
-    b.remove()
+  if (b.dataset.a === 'about' || b.dataset.a === 'terms') {
+    const terms = b.dataset.a === 'terms'
+    if (terms) keepLinks()
+    else b.remove()
     show('關於 LML', aboutBody())
-    wireAbout(modal, appVersion || 'v' + releases[0][0], (url) => send('openLink', { url }))
+    wireAbout(modal, appVersion || 'v' + releases[0][0], (url) => send('openLink', { url }), terms ? 'terms' : 'version')
     return
   }
   const { a, v } = b.dataset
@@ -950,6 +1123,9 @@ document.onclick = (e) => {
       dialogAction(v)
       break
     case 'art':
+      break
+    case 'music':
+      switchMusic()
       break
     case 'download':
       if (LML.importAudio) LML.importAudio()

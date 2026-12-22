@@ -19,7 +19,7 @@ LML 是支援 Windows、Android 與 iPhone 的本機音樂庫。音樂儲存在�
 
 ## 下載音樂
 
-- 在首頁按「下載」，貼上連結。推薦使用 YouTube Music，一個連結就能下載整張專輯或整個播放清單；也支援 [yt-dlp](https://github.com/yt-dlp/yt-dlp) 能下載的其他網站，只有影片的網站會自動取出音訊。
+- 在首頁按「下載」，貼上你有權下載的內容連結。下載功能使用 [yt-dlp](https://github.com/yt-dlp/yt-dlp)，只有影片的網站會自動取出音訊。YouTube 禁止未經授權的下載，使用前請閱讀[使用條款](TERMS.md)。
 - 可一次貼多個連結，一行一個，會依序下載。選「專輯」或「播放清單」時，所有連結都放進同一張專輯或同一個播放清單。
 - 可選擇音訊格式，並指定存為專輯、播放清單或單曲。名稱留空時沿用來源名稱。「自動最佳」保留來源的原始音訊，不重新編碼。
 - 下載單曲時可指定藝人，完成後自動前往「全部歌曲」並定位新歌。
@@ -53,7 +53,8 @@ LML 是支援 Windows、Android 與 iPhone 的本機音樂庫。音樂儲存在�
 
 - **播放模式**　支援隨機、依序、清單循環與單曲循環。播放鍵會隨模式切換為「播放」或「隨機播放」。關閉隨機播放會回到原本順序。
 - **播放佇列**　長按歌曲可拖曳排序。歌曲「⋯」→「插入下一首播放」會排在目前歌曲之後。佇列播完且沒有開重複時，會接著隨機挑歌播放。
-- **歌曲模式**　點播放列展開，點藝人或專輯名稱跳轉。電腦點空白處可隱藏或顯示封面。手機輕點空白處進入沉浸模式，再點一次返回，並支援橫向播放；下方音量條只調整 LML 的音量，不影響手機音量。
+- **歌曲模式**　點播放列展開，點藝人或專輯名稱跳轉。電腦點空白處可隱藏或顯示封面。手機輕點空白處進入沉浸模式，再點一次返回，並支援橫向播放；長按下方音量按鈕會彈出環形旋鈕，逆時針轉變大聲，輕點可靜音，只調整 LML 的音量，不影響手機音量。
+- **YouTube Music 分頁（Windows、Android）**　按頂列的 YouTube Music 按鈕，切換到完整的 YouTube Music 網頁，再按一次回到 LML。兩邊不會同時播放。
 - **沉浸小窗（Windows）**　切換為可拖曳的置頂小窗，不中斷播放。滑鼠移入時顯示切歌、音量與進度控制，並記住上次位置。按右上角斜箭頭還原。
 - **聲音視覺化**　首頁波浪與沉浸播放的光環隨音樂變化。12 個頻段各自帶動線條，大鼓重音帶動整體縮放。手機切到背景或鎖屏時會停止分析音訊。
 - **背景播放**　Android 與 iPhone 支援背景播放、鎖定畫面及耳機控制。
@@ -84,7 +85,7 @@ Windows 與 Android 可透過 USB 傳輸線雙向同步，不經過雲端。
 
 | 功能 | Windows | Android | iPhone |
 | --- | :---: | :---: | :---: |
-| 連結下載（YouTube Music 等） | ✓ | ✓ | ✓（只有影片的網站會自動取出音訊） |
+| 連結下載（限已授權內容） | ✓ | ✓ | ✓（只有影片的網站會自動取出音訊） |
 | 從檔案匯入 | ✓ | ✓ | ✓ |
 | 掃描資料夾 | Music | Music/LML | — |
 | USB 雙向同步 | ✓ | ✓ | 尚未支援 |
@@ -94,9 +95,11 @@ Windows 與 Android 可透過 USB 傳輸線雙向同步，不經過雲端。
 
 ## 使用範圍
 
-LML 免費提供個人非商業使用與學術研究，禁止商業使用。請只下載與使用取得授權的內容。
+LML 免費提供個人非商業使用與學術研究，禁止商業使用。請只下載與使用已取得授權的內容，並遵守來源網站的條款。使用者須對自己的行為負責，詳見[使用條款](TERMS.md)。
 
-示範專輯 **LML Preview** 收錄 Kevin MacLeod 的 11 首作品，原作者在各曲說明中標示為公有領域。[查看曲目與原始來源](docs/sample/album.json)。第三方音樂與元件依其各自條款使用。
+YouTube 與 YouTube Music 是 Google LLC 的商標，LML 與 Google 無隸屬或合作關係。
+
+示範專輯 **LML Preview** 收錄 Kevin MacLeod 的 11 首作品，原作者在各曲說明中標示為公有領域，並註明原曲以 Suno 生成後再編輯。[查看曲目與原始來源](docs/sample/album.json)。第三方音樂與元件依其各自條款使用。
 
 搜尋與歌詞簡轉繁使用的字形對照表取自 [OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）。歌詞來自 [LRCLIB](https://lrclib.net/)，查詢時只會送出歌名、藝人與長度。
 
@@ -104,4 +107,4 @@ iOS 內含 [Python Apple Support](https://github.com/beeware/Python-Apple-suppor
 
 Android 下載功能採用 [yt-dlp](https://github.com/yt-dlp/yt-dlp)、[youtubedl-android 的原生元件](https://github.com/yausername/youtubedl-android)、[Python](https://www.python.org/)、[QuickJS](https://bellard.org/quickjs/) 與 [FFmpeg](https://ffmpeg.org/)。LML 的非商業限制僅適用於 LML 自有部分。
 
-完整條款見 [LICENSE](LICENSE)；各平台內含的第三方元件、版本與授權全文見 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) 與 [licenses/](licenses/)，App 內也可在「關於 → 授權」查看。
+使用條款見 [TERMS.md](TERMS.md)，App 內也可在「關於 → 使用條款」查看。授權條款見 [LICENSE](LICENSE)；各平台內含的第三方元件、版本與授權全文見 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) 與 [licenses/](licenses/)，App 內也可在「關於 → 授權」查看。

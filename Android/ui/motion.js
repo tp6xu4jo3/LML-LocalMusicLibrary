@@ -38,7 +38,7 @@ function clearMotion() {
 }
 function motion() {
   const canvas =
-    foreground && !document.hidden && !document.querySelector('dialog').open
+    foreground && !document.hidden && !document.querySelector('dialog').open && !document.body.matches('.inMusic')
       ? document.querySelector('#stage:not([hidden]) canvas') || document.querySelector('.hero canvas')
       : null
   const shown =

@@ -249,6 +249,7 @@ partial class Player : Form
         Padding = new Padding(4);
         view.Dock = DockStyle.Fill;
         Controls.Add(view);
+        view.SizeChanged += (s, e) => PlaceMusic();
         Shown += async (s, e) =>
         {
             try
@@ -403,7 +404,7 @@ partial class Player : Form
     }
     async Task HandleMsg(Dictionary<string, string> m)
     {
-        if (syncing && !new[] { "min", "max", "close", "drag", "decode" }.Contains(m["cmd"]))
+        if (syncing && !new[] { "min", "max", "close", "drag", "decode", "music", "musicTop", "musicPause", "musicHoles" }.Contains(m["cmd"]))
             return;
         switch (m["cmd"])
         {
@@ -454,6 +455,20 @@ partial class Player : Form
             break;
         case "mini":
             ToggleMini();
+            break;
+        case "music":
+            await ShowMusic(String.Equals(m["on"], "true", StringComparison.OrdinalIgnoreCase), int.Parse(m["top"]));
+            break;
+        case "musicTop":
+            musicTop = int.Parse(m["top"]);
+            PlaceMusic();
+            break;
+        case "musicHoles":
+            musicHoles = Json.Deserialize<int[][]>(m["value"]);
+            CutMusic();
+            break;
+        case "musicPause":
+            await PauseMusic();
             break;
         case "scan":
             if (mini)

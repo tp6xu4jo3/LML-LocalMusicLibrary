@@ -20,6 +20,7 @@ public class Home extends Activity {
   final Handler handler = new Handler(Looper.getMainLooper());
   SharedPreferences prefs;
   WebView web;
+  MusicTab music;
   ValueCallback<Uri[]> picker;
   String pendingLyricsExport;
 
@@ -110,7 +111,13 @@ public class Home extends Activity {
   public void onCreate(Bundle state) {
     super.onCreate(state);
     prefs = getSharedPreferences("local", 0);
-    web = new WebView(this);
+    web = new WebView(this) {
+      // In the YouTube Music tab, touches outside LML's own parts fall to the site below.
+      public boolean onTouchEvent(MotionEvent e) {
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN && music.takesTouch(e.getY())) return false;
+        return super.onTouchEvent(e);
+      }
+    };
     web.setBackgroundColor(0xff0a0b0e);
     android.widget.FrameLayout container = new android.widget.FrameLayout(this);
     container.setBackgroundColor(0xff0a0b0e);
@@ -122,6 +129,7 @@ public class Home extends Activity {
       return WindowInsets.CONSUMED;
     });
     container.addView(web);
+    music = new MusicTab(this, container);
     setContentView(container);
     WebSettings s = web.getSettings();
     s.setJavaScriptEnabled(true);
@@ -232,6 +240,7 @@ public class Home extends Activity {
     stopSpectrum();
     handler.removeCallbacks(tick);
     loaded = false;
+    music.drop();
     web.destroy();
     super.onDestroy();
   }
@@ -250,12 +259,14 @@ public class Home extends Activity {
     handler.removeCallbacks(tick);
     if (active && screenOn) {
       web.onResume();
+      music.visible(true);
       js("focusMotion(true)");
       if (loaded) handler.post(tick);
     } else {
       stopSpectrum();
       js("focusMotion(false)");
       web.onPause();
+      music.visible(false);
     }
   }
 
@@ -287,6 +298,7 @@ public class Home extends Activity {
       if (!active || !screenOn || !loaded) return;
       Playback p = Playback.instance;
       analyze(p);
+      music.watch();
       if (displayed) {
         String id = p == null ? prefs.getString("song", "") : p.id();
         js(
@@ -565,6 +577,24 @@ public class Home extends Activity {
         wants = value;
         analyze(Playback.instance);
       });
+    }
+
+    // The YouTube Music tab. iPhones have no such method, so the page shows no button there.
+    @JavascriptInterface
+    public void music(boolean on, int top) {
+      runOnUiThread(() -> {
+        if (!isDestroyed()) music.show(on, top);
+      });
+    }
+
+    @JavascriptInterface
+    public void musicCover(boolean on) {
+      runOnUiThread(() -> music.cover(on));
+    }
+
+    @JavascriptInterface
+    public void musicBack() {
+      runOnUiThread(() -> music.back());
     }
 
     @JavascriptInterface

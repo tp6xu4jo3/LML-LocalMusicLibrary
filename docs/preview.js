@@ -78,6 +78,10 @@ window.previewHost = (() => {
         song.lyrics = m.value
         return emit({ notice: '歌詞暫存於此分頁' })
       }
+      case 'music':
+        // Only the Windows app can show the site inside LML.
+        window.open('https://music.youtube.com/', '_blank', 'noopener')
+        return
       case 'openLink':
         // The preview runs in a browser already: open About page links in a new tab.
         if (/^https:\/\/(github\.com|ffmpeg\.org|lrclib\.net)\//.test(m.url)) window.open(m.url, '_blank', 'noopener')

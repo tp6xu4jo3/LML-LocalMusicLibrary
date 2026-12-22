@@ -102,7 +102,7 @@ if(!$version){throw 'Missing release number'}
 [assembly:System.Reflection.AssemblyInformationalVersion("$version")]
 [assembly:System.Reflection.AssemblyProduct("Local Music Library")]
 "@ | Set-Content 'LML.app/src/Version.cs' -Encoding utf8NoBOM
-& "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:LML.app\src\LML.ico /out:LML.new.exe /resource:Storage\catalog.sql,catalog.sql /resource:Storage\read.sql,read.sql /resource:Storage\write.sql,write.sql LML.app\src\Catalog.cs /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:Microsoft.VisualBasic.dll /r:System.Web.Extensions.dll /r:LML.app\Microsoft.Web.WebView2.Core.dll /r:LML.app\Microsoft.Web.WebView2.WinForms.dll LML.app\src\LML.cs LML.app\src\Tools.cs LML.app\src\Library.cs LML.app\src\Sync.cs LML.app\src\Version.cs
+& "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:LML.app\src\LML.ico /out:LML.new.exe /resource:Storage\catalog.sql,catalog.sql /resource:Storage\read.sql,read.sql /resource:Storage\write.sql,write.sql LML.app\src\Catalog.cs /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:Microsoft.VisualBasic.dll /r:System.Web.Extensions.dll /r:LML.app\Microsoft.Web.WebView2.Core.dll /r:LML.app\Microsoft.Web.WebView2.WinForms.dll LML.app\src\LML.cs LML.app\src\Tools.cs LML.app\src\Library.cs LML.app\src\Sync.cs LML.app\src\Music.cs LML.app\src\Version.cs
 if($LASTEXITCODE){throw "LML build failed"}
 if(Test-Path LML.exe){
  [IO.File]::Replace("$PWD\LML.new.exe","$PWD\LML.exe",[NullString]::Value)

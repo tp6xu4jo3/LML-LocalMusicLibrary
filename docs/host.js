@@ -49,6 +49,9 @@ function onHostMessage({ data: d }) {
     document.body.classList.toggle('inMini', d.mini)
     return
   }
+  if (typeof d.music === 'boolean') return musicShown(d.music)
+  if (typeof d.musicReady === 'boolean') return musicReady(d.musicReady)
+  if (d.musicPlaying) return audio.pause()
   if (d.picked) return filesPicked(d.picked)
   if (typeof d.downloadPaused === 'boolean') return downloadPausedChanged(d.downloadPaused)
   if (d.notice) return toast(d.notice)

@@ -2,7 +2,7 @@
 
 LML 自有部分的授權見 [LICENSE](LICENSE)。LML 的非商業限制只適用於 LML 自有部分；下列第三方元件、資料與音樂各依其本身的條款使用。授權全文放在 [licenses/](licenses/) 資料夾，安裝後也能在 App 的「關於 → 授權」查看。
 
-以下依 LML v2.1.2 的發佈檔實際內容整理。「內含」表示檔案隨安裝包或 App 一起散布；「執行時下載」表示 LML 在使用者裝置上直接從上游官方位置下載，未經 LML 重新散布。
+以下依 LML v2.1.4 的發佈檔實際內容整理。「內含」表示檔案隨安裝包或 App 一起散布；「執行時下載」表示 LML 在使用者裝置上直接從上游官方位置下載，未經 LML 重新散布。
 
 ## 依平台
 
@@ -22,7 +22,7 @@ LML 自有部分的授權見 [LICENSE](LICENSE)。LML 的非商業限制只適�
 
 | 元件 | 版本 | 方式 | 授權 | 全文 |
 | --- | --- | --- | --- | --- |
-| youtubedl-android 原生元件：`libpython.so`、`libqjs.so`（library）、`libffmpeg.so`（ffmpeg） | 0.18.1（io.github.junkfood02） | 內含 | GPL-3.0 | [GPL-3.0.txt](licenses/GPL-3.0.txt) |
+| youtubedl-android 原生元件：`libpython.so`、`libqjs.so`（library）、`libffmpeg.so`（ffmpeg） | 0.18.1（io.github.junkfood02） | 內含 | GPL-3.0 | [GPL-3.0.txt](licenses/GPL-3.0.txt)、[上游原始碼](https://github.com/JunkFood02/youtubedl-android) |
 | FFmpeg（youtubedl-android 的建置，`--enable-gpl --enable-version3`，含 x264、x265） | 隨 0.18.1 | 內含載入器；主程式執行時下載 | GPL-3.0 | [GPL-3.0.txt](licenses/GPL-3.0.txt)、[FFmpeg 授權](https://ffmpeg.org/legal.html) |
 | QuickJS | 隨 0.18.1 | 內含 | MIT | [QuickJS.txt](licenses/QuickJS.txt) |
 | Python | 隨 0.18.1 | 執行時下載 | PSF-2.0 | [Python.txt](licenses/Python.txt) |
@@ -58,7 +58,7 @@ LML 未修改上述 GPL 元件，使用的是上游發佈的原樣檔案。對�
 ## 服務
 
 - **LRCLIB**（[lrclib.net](https://lrclib.net/)）：找歌詞時呼叫其 API，只送出歌名、藝人與長度。LML 不散布 LRCLIB 的程式；歌詞的著作權屬原權利人。
-- **YouTube Music**：下載功能透過 yt-dlp 存取。請只下載取得授權的內容。
+- **YouTube Music**：Windows 與 Android 版的分頁直接顯示官方網站。連結下載功能使用 yt-dlp；YouTube 禁止未經授權的下載，請見 [TERMS.md](TERMS.md)。YouTube 與 YouTube Music 是 Google LLC 的商標，LML 與 Google 無隸屬或合作關係。
 
 ## 說明
 

@@ -2,6 +2,11 @@
 // One window for both ways in: a link to download, or files picked on this device (files=true).
 // Files have no format choice; they are kept as they are.
 let pickedFiles = []
+// Links typed before the terms were opened from this window; they return with the next one.
+let linkDraft = ''
+function keepLinks() {
+  linkDraft = $('#link')?.value || ''
+}
 function downloads(files = false) {
   const { albums, lists } = downloadCollections()
   if (files) pickedFiles = []
@@ -13,7 +18,7 @@ function downloads(files = false) {
       (files
         ? '<small>檔案</small><div class="pickFiles"><button type="button" class="pill" data-a="pickFiles">' + icon('folder') +
           '選擇檔案</button><span id="picked">尚未選擇檔案</span></div>'
-        : '<small>連結 · 推薦 YouTube Music，也支援 yt-dlp 能下載的其他網站</small><textarea id="link" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="貼上歌曲、專輯或播放清單連結&#10;一行一個，可一次貼多個"></textarea><small id="linkNote" class="linkNote"></small>') +
+        : '<small>連結 · 「<button type="button" class="termsLink" data-a="terms">使用條款</button>」</small><textarea id="link" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="貼上 yt-dlp 支援的連結&#10;請只下載已取得授權的內容&#10;一行一個，可一次貼多個"></textarea><small id="linkNote" class="linkNote"></small>') +
       '<small>' + (files ? '匯入類型' : '下載類型') + '</small><select id="kind"><option value="Singles">單一歌曲</option><option value="Albums">專輯</option><option value="Playlists">播放清單</option></select><div id="destination"></div>' +
       (files
         ? ''
@@ -78,6 +83,9 @@ function downloads(files = false) {
   }
   $('#kind').onchange()
   if (files) return
+  $('#link').value = linkDraft
+  linkDraft = ''
+  linkNote()
   $('#link').oninput = linkNote
   $('#link').focus()
 }

@@ -25,7 +25,7 @@ const paths = {
   download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
   queue: 'M3 5h18M3 12h10M3 19h10M17 11l5 4-5 4z',
   expand: 'M4 9V4h5M15 4h5v5m0 6v5h-5M4 15v5h5',
-  shuffle: 'M2 6h3c6 0 7 12 13 12h4m-4-4 4 4-4 4M2 18h3q2 0 4-3m5-6q2-3 4-3h4m-4-4 4 4-4 4',
+  shuffle: 'M3.5 6.9h2.55c5.1 0 5.95 10.2 11.05 10.2h3.4m-3.4-3.4 3.4 3.4-3.4 3.4M3.5 17.1h2.55q1.7 0 3.4-2.55m4.25-5.1q1.7-2.55 3.4-2.55h3.4m-3.4-3.4 3.4 3.4-3.4 3.4',
   repeat: 'M4 12V9q0-3 3-3h13l-3-3m3 3-3 3M20 12v3q0 3-3 3H4l3-3m-3 3 3 3',
   refresh: 'M21 11a9 9 0 1 0-2 7M21 4v7h-7',
   right: 'M9 5l7 7-7 7',
@@ -614,6 +614,28 @@ function chooseCover(done) {
     }
   }
   input.click()
+}
+
+// LML's own note icon for the YouTube Music tab, not Google's logo.
+const musicIcon =
+  '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#f2f4f7"/>' +
+  '<path d="M10 16V8.2l6-1.5v7.8" fill="none" stroke="#14161b" stroke-width="1.7" stroke-linejoin="round"/>' +
+  '<ellipse cx="8.2" cy="16.1" rx="2.3" ry="1.9" fill="#14161b"/><ellipse cx="14.2" cy="14.6" rx="2.3" ry="1.9" fill="#14161b"/></svg>'
+// Shown in the tab's place until the site has something to show (body.musicReady).
+function placeMusicWait() {
+  let wait = $('#musicWait')
+  if (!wait) {
+    wait = document.createElement('div')
+    wait.id = 'musicWait'
+    wait.innerHTML = '<div role="status"><span class="spinner"></span>正在進入 YouTube Music</div>'
+    document.body.append(wait)
+    // Lay it out off screen first, so it slides in the first time too.
+    wait.offsetWidth
+  }
+  wait.style.top = $('header').getBoundingClientRect().height + 'px'
+}
+function musicReady(on) {
+  document.body.classList.toggle('musicReady', on)
 }
 
 function actionPopup(anchor, items) {

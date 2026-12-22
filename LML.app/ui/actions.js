@@ -35,6 +35,10 @@ function action(a, i, anchor) {
     case 'about':
       showHistory()
       break
+    case 'terms':
+      keepLinks()
+      showHistory('terms')
+      break
     case 'min':
       hideMiniControls()
       send(a)
@@ -361,6 +365,9 @@ function action(a, i, anchor) {
     case 'phone':
       if (busy) return toast('請先等待下載完成')
       dialog('手機裝置','<div class="menuItems"><button data-a="syncLibrary">同步曲庫</button><button data-a="updatePhone">更新手機 App</button></div>')
+      break
+    case 'music':
+      switchMusic()
       break
     case 'syncLibrary':
       syncPhone('scan')

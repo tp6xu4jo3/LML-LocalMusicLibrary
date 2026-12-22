@@ -315,7 +315,7 @@ footer button svg {
   margin-top: 7px;
   display: block;
 }
-/* Song mode's progress and volume bars. The range input is an invisible touch area on top. */
+/* Song mode's progress bar. The range input is an invisible touch area on top. */
 .slide {
   position: relative;
   display: block;
@@ -373,11 +373,96 @@ footer button svg {
 .slide:has(input:focus-visible) b {
   transform: translate(-50%, -50%) scale(1);
 }
+/* The volume button. Holding it opens a ring with the gap on top. */
 #stage .volume {
-  flex: 1;
-  min-width: 0;
-  height: 42px;
-  margin: 0 18px;
+  position: relative;
+  inset: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+#stage .volume:active {
+  transform: none;
+}
+.volume i {
+  width: 23px;
+  height: 23px;
+  transition: opacity 0.16s;
+}
+.volume .ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 120px;
+  height: 120px;
+  margin: -60px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.25);
+  transition:
+    transform 0.2s cubic-bezier(0.2, 0.75, 0.3, 1),
+    opacity 0.16s;
+}
+.volume.open .ring {
+  opacity: 1;
+  transform: translateY(var(--lift, 0px)) scale(0.94);
+  transition:
+    transform 0.22s cubic-bezier(0.2, 1.2, 0.4, 1),
+    opacity 0.1s;
+}
+.volume.turning .ring {
+  transform: translateY(var(--lift, 0px));
+}
+.volume.open i {
+  opacity: 0;
+}
+#stage .volume .ring svg {
+  position: absolute;
+  inset: 0;
+  width: 120px;
+  height: 120px;
+  overflow: visible;
+}
+.volume .ring path {
+  fill: none;
+  stroke: #ffffff2e;
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: stroke-width 0.2s cubic-bezier(0.2, 0.75, 0.3, 1);
+}
+.volume.turning .ring path {
+  stroke-width: 8;
+}
+.volume .ring .fill {
+  stroke: #fff;
+  stroke-dasharray: calc(var(--v, 0) * 100) 200;
+}
+.volume .ring g {
+  transform-origin: 60px 60px;
+  transform: rotate(calc(var(--v, 0) * -280deg));
+}
+.volume .ring circle {
+  fill: #fff;
+  filter: drop-shadow(0 1px 3px #0008);
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0);
+  transition: transform 0.2s cubic-bezier(0.2, 0.75, 0.3, 1);
+}
+.volume.turning .ring circle {
+  transform: none;
+}
+.volume .ring b {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+#stage:has(.volume.open) :is(.controls, .timeline, .songLinks > button:not(.volume)) {
+  opacity: 0.25;
+  transition: opacity 0.2s;
 }
 .timeline div {
   display: flex;
@@ -386,8 +471,17 @@ footer button svg {
   color: #bbb;
   font-variant-numeric: tabular-nums;
 }
+#stage {
+  --gap: clamp(4px, 3vw, 22px);
+}
 #stage .controls {
-  gap: clamp(4px, 3vw, 22px);
+  gap: var(--gap);
+}
+/* A touch leaves its button in the hover state: without this, a used button would stay white. */
+#stage .controls button:not(.white, .active):hover,
+#stage .songLinks button:hover,
+footer button:not(.white, #now):hover {
+  color: #bcc0ca;
 }
 #stage .controls button {
   position: relative;
@@ -485,8 +579,8 @@ dialog .heading h2 {
   #stage .scene img {
     width: min(29vw, 60vh);
   }
-  #stage .controls {
-    gap: 3px;
+  #stage {
+    --gap: 3px;
   }
   #stage > .round {
     top: 4px;
@@ -746,6 +840,32 @@ main img {
   }
 }
 
+/* As tall as the download button beside it. */
+#tools .music {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  background: #ffffff10;
+}
+#tools .music svg {
+  width: 29px;
+  height: 29px;
+}
+#tools .music img {
+  width: 34px;
+}
+/* The site lies behind this page. The app paints the same colour behind both. */
+body.seeThrough {
+  background: none;
+}
+/* Gone once slid away, or the edge shadows would fall on the site. */
+.inMusic > :is(main, footer, #stage, .selectionTools) {
+  visibility: hidden;
+  transition:
+    translate 0.34s cubic-bezier(0.33, 1, 0.68, 1),
+    visibility 0s 0.34s;
+}
 #tools .get {
   width: auto;
   display: inline-flex;
@@ -757,7 +877,9 @@ main img {
 #stage .songLinks {
   display: flex;
   justify-content: space-between;
-  width: 76%;
+  /* As wide as the row above, so the outer icons line up with shuffle and repeat. */
+  width: calc(236px + 4 * var(--gap));
+  translate: 0 12px;
 }
 #stage .songLinks button {
   width: 44px;
@@ -784,6 +906,7 @@ main img {
   pointer-events: none;
 }
 #stage.immersed .songLinks {
+  translate: none;
   position: absolute;
   bottom: 12px;
   right: 12px;
