@@ -573,7 +573,7 @@ public class Home extends Activity {
         try {
           if (!isDestroyed()) {
             if (
-              saving && !action.matches("focus|rotation|play|toggle|queue|prev|next|shuffle|repeat|jump|seek|playNext|reorder|lrclib|openLink")
+              saving && !action.matches("focus|rotation|volume|play|toggle|queue|prev|next|shuffle|repeat|jump|seek|playNext|reorder|lrclib|openLink")
             ) message("正在處理曲庫，請稍候");
             else command(action, new JSONObject(data));
           }
@@ -633,6 +633,13 @@ public class Home extends Activity {
     }
     if (key.equals("lrclib")) {
       lrclib(data);
+      return;
+    }
+    if (key.equals("volume")) {
+      // LML's own volume. Kept so the player starts at it when the page is not there.
+      float value = (float) Math.max(0, Math.min(1, data.optDouble("value", 1)));
+      getSharedPreferences("local", 0).edit().putFloat("volume", value).apply();
+      if (Playback.instance != null) Playback.instance.volume(value);
       return;
     }
     if (key.equals("rotation")) {

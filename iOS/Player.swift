@@ -11,6 +11,8 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     var window: UIWindow?
     private var view: WKWebView!
     private var player: AVAudioPlayer?
+    // LML's own volume, sent by the page when it loads and on every change; the iPhone's stays as it is.
+    private var volume: Float = 1
     private var order = [String](), original = [String]()
     private var current = "", random = false, loop = 0
     private let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -227,6 +229,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
             player=audio
             current=id
             audio.delegate=self
+            audio.volume=volume
             wanted=audio.play()
             nowPlaying()
             status()
@@ -445,6 +448,9 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
             case "next":step(1)
             case "prev":step(-1)
             case "toggle":setPlaying(player?.isPlaying != true)
+            case "volume":
+                volume=Float(min(1,max(0,m["value"] as? Double ?? 1)))
+                player?.volume=volume
             case "seek":seek((m["ms"] as? Double ?? 0)/1000)
             case "repeat":loop=(loop+1)%3
             case "shuffle":random.toggle();order=random ? original.shuffled() : original

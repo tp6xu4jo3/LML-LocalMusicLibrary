@@ -136,10 +136,16 @@ public class Playback extends Service {
     load(offset, false);
   }
 
+  // Scales this player only; the phone's media volume stays as it is.
+  void volume(float value) {
+    if (player != null) player.setVolume(value, value);
+  }
+
   void load(int offset, boolean paused) {
     if (player != null) player.release();
     ready = playing = resume = false;
     player = new MediaPlayer();
+    volume(getSharedPreferences("local", 0).getFloat("volume", 1));
     session.setActive(true);
     update();
     try {

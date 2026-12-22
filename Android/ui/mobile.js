@@ -90,6 +90,10 @@ function receive(data, installed, available, name) {
   tracks = new Map(db.tracks.map((t) => [t.id, t]))
   all = [...tracks.keys()]
   if (lyricBase && !busy && !downloaded()) lyricBase = null
+  if (!volumeSent) {
+    volumeSent = true
+    send('volume', { value: volume })
+  }
   albumsBySong.clear()
   for (const o of db.albums)
     for (const e of o.entries) if (!albumsBySong.has(e.trackId)) albumsBySong.set(e.trackId, o)
@@ -464,7 +468,9 @@ function now() {
         esc(albumsBySong.get(current).title) +
         '</span>'
       : '單曲') +
-    '</small></div><div class="timeline"><input aria-label="播放進度" type="range" min="0" max="1000" value="0"><div><time></time><time></time></div></div><div class="controls">' +
+    '</small></div><div class="timeline">' +
+    slide('播放進度', 1000) +
+    '<div><time></time><time></time></div></div><div class="controls">' +
     button('shuffle', 'shuffle', '隨機') +
     button('prev', 'prev', '上一首') +
     button('toggle', running ? 'pause' : 'play', '播放或暫停', 'white') +
@@ -473,10 +479,13 @@ function now() {
     '</div>' +
     '<div class="songLinks">' +
     button('queue', 'queue', '播放佇列') +
+    slide('LML 音量', 100, 'volume') +
     button('lyrics', 'lyrics', '歌詞') +
     '</div>'
-  bindScrub(
-    $('#stage input'),
+  setVolume(volume, false)
+  bindSlide($('#stage .volume input'), (v) => setVolume(v / 100))
+  bindSlide(
+    $('#stage .timeline input'),
     (v) => {
       dragging = true
       progress(v / 1000)
@@ -491,6 +500,38 @@ function now() {
   modes()
   motion()
 }
+// Song mode's bars: a round-ended track and fill. Holding one shows its dot and swells the bar.
+function slide(name, max, kind = '') {
+  return (
+    '<span class="slide ' + kind + '"><i></i><b></b><input aria-label="' + name + '" type="range" min="0" max="' + max + '" value="0"></span>'
+  )
+}
+function bindSlide(input, move, end = () => {}) {
+  const held = (on) => input.parentElement.classList.toggle('held', on)
+  bindScrub(
+    input,
+    (v) => {
+      held(true)
+      move(v)
+    },
+    (v) => {
+      held(false)
+      end(v)
+    },
+  )
+}
+// LML's own volume, on top of the phone's. The page remembers it and tells the player.
+let volume = Math.min(1, Math.max(0, +(localStorage.volume ?? 1) || 0)),
+  volumeSent = false
+function setVolume(value, tell = true) {
+  value = Math.round(value * 100) / 100
+  const bar = $('#stage .volume')
+  bar.style.setProperty('--pct', value * 100 + '%')
+  bar.querySelector('input').value = value * 100
+  if (!tell || value === volume) return
+  localStorage.volume = volume = value
+  send('volume', { value })
+}
 function modes() {
   $('#stage [data-a=shuffle]').classList.toggle('active', random)
   const r = $('#stage [data-a=repeat]')
@@ -500,9 +541,9 @@ function modes() {
 function progress(f) {
   f = Math.min(1, Math.max(0, f))
   $('footer progress').value = f
-  const range = $('#stage input')
+  const range = $('#stage .timeline input')
   if (!dragging) range.value = f * 1000
-  range.style.setProperty('--pct', f * 100 + '%')
+  range.parentElement.style.setProperty('--pct', f * 100 + '%')
   $('.timeline time').textContent = time((f * duration) / 1000)
   $('.timeline time:last-child').textContent = time(duration / 1000)
 }

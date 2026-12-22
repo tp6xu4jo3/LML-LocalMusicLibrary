@@ -315,11 +315,69 @@ footer button svg {
   margin-top: 7px;
   display: block;
 }
-#stage .timeline input {
-  width: 100%;
+/* Song mode's progress and volume bars. The range input is an invisible touch area on top. */
+.slide {
+  position: relative;
+  display: block;
   height: 32px;
+  transition: transform 0.2s cubic-bezier(0.2, 0.75, 0.3, 1);
+}
+.slide::before,
+.slide i,
+.slide b {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  height: 4px;
+  border-radius: 10px;
+  background: #fff;
+  transform: translateY(-50%);
+  transition: height 0.2s cubic-bezier(0.2, 0.75, 0.3, 1);
+}
+.slide::before {
+  width: 100%;
+  background: #ffffff2e;
+}
+.slide i {
+  width: var(--pct, 0%);
+}
+.slide b {
+  left: var(--pct, 0%);
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: 0 1px 6px #0006;
+  transform: translate(-50%, -50%) scale(0);
+  transition: transform 0.2s cubic-bezier(0.2, 0.75, 0.3, 1);
+}
+.slide.held {
+  transform: scaleX(1.03);
+}
+.slide.held::before,
+.slide.held i {
+  height: 8px;
+}
+.slide.held b {
+  transform: translate(-50%, -50%) scale(1);
+}
+.slide input[type='range'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   margin: 0;
+  opacity: 0;
   touch-action: none;
+}
+.slide:has(input:focus-visible) b {
+  transform: translate(-50%, -50%) scale(1);
+}
+#stage .volume {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  margin: 0 18px;
 }
 .timeline div {
   display: flex;
@@ -454,16 +512,6 @@ dialog .heading h2 {
   .hero p {
     font-size: 11px;
   }
-}
-#stage .timeline input {
-  background-size: 100% 4px;
-  background-position: center;
-  background-repeat: no-repeat;
-}
-#stage .timeline input::-webkit-slider-thumb {
-  opacity: 1;
-  width: 13px;
-  height: 13px;
 }
 #stage .controls button {
   inset: auto;
@@ -730,7 +778,8 @@ main img {
 }
 #stage.immersed > :not(.scene, .wave, .songLinks, .verses),
 #stage.immersed .scene img,
-#stage.immersed .songLinks button:first-child {
+#stage.immersed .songLinks button:first-child,
+#stage.immersed .songLinks .volume {
   opacity: 0;
   pointer-events: none;
 }
