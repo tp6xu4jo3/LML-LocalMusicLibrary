@@ -31,6 +31,8 @@ final class Library {
   volatile View view = new View(new HashMap<>(), new HashMap<>(), new HashMap<>());
   JSONObject root, db;
   String base, edit;
+  // The index cannot be read, or is gone while there are copies of it (Backup.java).
+  boolean lost;
   int installed;
   String versionName = "";
 
@@ -53,19 +55,12 @@ final class Library {
     }
     if (!id.endsWith(":Music/LML")) throw new IOException("請選擇內部儲存空間的 Music/LML");
     list("", id);
+    home = id;
     for (String dir : new String[] { "State", "Audio", "Covers", "Lyrics", "Updates" }) {
-      if (!docs.containsKey(dir)) {
-        Uri folder = DocumentsContract.createDocument(
-          resolver,
-          DocumentsContract.buildDocumentUriUsingTree(tree, id),
-          DocumentsContract.Document.MIME_TYPE_DIR,
-          dir
-        );
-        if (folder == null) throw new IOException("無法建立 " + dir);
-        docs.put(dir, folder);
-      }
+      if (!docs.containsKey(dir)) folder(dir);
       list(dir + "/", DocumentsContract.getDocumentId(docs.get(dir)));
     }
+    if (docs.containsKey("Backups")) list("Backups/", DocumentsContract.getDocumentId(docs.get("Backups")));
     for (String dir : new String[] { "Audio", "Covers" }) {
       if (!docs.containsKey(dir + "/.nomedia")) {
         try {
@@ -89,8 +84,9 @@ final class Library {
           root.getJSONObject("library").optLong("modified"))
       ) root = phone;
       if (root == null) {
+        lost = !Backup.names(docs, "library|manual|before").isEmpty();
         if (
-          docs.keySet().stream().anyMatch(k -> k.startsWith("State/pc-") || k.startsWith("State/edit-"))
+          !lost && docs.keySet().stream().anyMatch(k -> k.startsWith("State/pc-") || k.startsWith("State/edit-"))
         ) throw new IOException("曲庫索引不完整");
         root = new JSONObject(
           "{\"files\":{},\"library\":{\"version\":1,\"modified\":0,\"artistCovers\":{},\"tracks\":[],\"albums\":[],\"singles\":[],\"playlists\":[]}}"
@@ -99,12 +95,21 @@ final class Library {
       db = root.getJSONObject("library");
       prune();
       storeLyrics();
-      catalog.store(root,base,edit);
+      if (!lost) catalog.store(root,base,edit);
     }
     db = root.getJSONObject("library");
     rebuildTracks();
     String marker = "State/installed-" + installed + ".txt";
     if (!docs.containsKey(marker)) write(marker, new byte[] { 49 }, "text/plain");
+  }
+
+  private final String home;
+
+  void folder(String name) throws Exception {
+    Uri made = DocumentsContract.createDocument(
+      resolver, DocumentsContract.buildDocumentUriUsingTree(tree, home), DocumentsContract.Document.MIME_TYPE_DIR, name);
+    if (made == null) throw new IOException("無法建立 " + name);
+    docs.put(name, made);
   }
 
   void rebuildTracks() throws Exception {
@@ -196,6 +201,13 @@ final class Library {
   Uri song(String id) {
     String path = view.files.get(id);
     return path == null ? null : docs.get(path);
+  }
+
+  // Songs whose file is on the phone.
+  Set<String> playable() {
+    Set<String> found = new LinkedHashSet<>();
+    for (String id : view.tracks.keySet()) if (song(id) != null) found.add(id);
+    return found;
   }
 
   int latestUpdate() {

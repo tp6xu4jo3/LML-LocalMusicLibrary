@@ -184,8 +184,39 @@ function traditionalIf(text, titles) {
 const autoLyricsOn = () => localStorage.getItem('autoLyrics') !== 'off'
 const lyricWaiting = []
 let lyricWorking = false
+// What came of looking a song up, until LML closes: 'busy', or why it has none.
+const lyricLooks = new Map()
+const lyricLookKey = (song) => [song.file || song.id, song.title, song.artist].join('\n')
+const lyricOffline = '無法連線到 LRCLIB'
+const lyricOutcome = (result) => result.lines?.length ? 'found' : result.error ? lyricOffline
+  : result.instrumental ? '這首是純音樂，沒有歌詞' : '找不到歌詞。歌名、藝人或長度可能和 LRCLIB 不同，MV 版本常會這樣。'
+// A library song's key, and the song behind it as it is now.
+const lyricId = (song) => (typeof LML !== 'undefined' ? song.id : song.file)
+const lyricSong = (id) => (typeof LML !== 'undefined' ? tracks.get(id) : songs.find((s) => s.file === id))
+// While a phone syncs, or a phone's own download runs, the library takes no changes.
+const libraryHeld = () => (typeof LML !== 'undefined' ? busy : phoneRunning)
+// A song playing without lyrics is looked up too, ahead of the rest and without a message.
+const lyricQuiet = new Set()
+function wantLyrics(song, wait = 1500) {
+  if (!song || song.lyrics || !autoLyricsOn()) return
+  const id = lyricId(song)
+  setTimeout(() => {
+    // A phone's songs are read anew with every change of its library.
+    if (typeof LML !== 'undefined') song = current === id ? tracks.get(id) : null
+    else if (song !== current) return
+    if (!song || libraryHeld() || song.lyrics) return
+    const look = lyricLooks.get(lyricLookKey(song))
+    if (look && look !== lyricOffline) return
+    const at = lyricWaiting.indexOf(id)
+    if (at >= 0) lyricWaiting.splice(at, 1)
+    else lyricQuiet.add(id)
+    lyricWaiting.unshift(id)
+    autoLyrics([])
+  }, wait)
+}
 async function autoLyrics(ids) {
   if (!autoLyricsOn()) return
+  for (const id of ids) lyricQuiet.delete(id)
   lyricWaiting.push(...ids.filter((id) => !lyricWaiting.includes(id)))
   if (lyricWorking) return
   lyricWorking = true
@@ -194,20 +225,26 @@ async function autoLyrics(ids) {
     while (lyricWaiting.length) {
       const id = lyricWaiting.shift()
       const mobile = typeof LML !== 'undefined'
-      const song = mobile ? tracks.get(id) : songs.find((s) => s.file === id)
+      const song = lyricSong(id)
       if (!song || song.lyrics) continue
-      const query = lyricQuery(song)
+      const query = lyricQuery(song), looked = lyricLookKey(song), quiet = lyricQuiet.delete(id)
+      lyricLooks.set(looked, 'busy')
       const result = query.title ? await findLyrics({ ...query, seconds: song.seconds, titles: artistTitles(query.artist) }) : {}
-      const now = mobile ? tracks.get(id) : songs.find((s) => s.file === id)
+      lyricLooks.set(looked, lyricOutcome(result))
+      // A phone's download that began meanwhile is let through first.
+      while (mobile && libraryHeld()) await new Promise((done) => setTimeout(done, 1000))
+      const now = lyricSong(id)
       if (!result.lines?.length || !now || now.lyrics) {
-        if (!result.lines?.length) missed++
+        if (!result.lines?.length && !quiet) missed++
+        Lyrics.looked(id)
         continue
       }
       const value = JSON.stringify(result.lines)
       if (mobile) now.lyrics = value
-      else for (const t of [...songs, ...queue, ...albums.flatMap((a) => a.tracks)]) if (t.file === id) t.lyrics = value
+      else for (const t of [...songs, ...queue, ...albums.flatMap((a) => a.tracks), current]) if (t?.file === id) t.lyrics = value
       send('lyrics', { id, value, onlyEmpty: true })
-      found++
+      Lyrics.looked(id)
+      if (!quiet) found++
     }
   } finally {
     lyricWorking = false
@@ -290,7 +327,7 @@ async function findLyrics({ title, artist = '', seconds = 0, titles = '' }) {
 }
 const Lyrics = (() => {
   const mobile = typeof LML !== 'undefined'
-  const track = () => (mobile ? tracks.get(current) : current)
+  const track = () => shownSong()
   function clock() {
     if (!mobile) return audio.currentTime * 1000
     if (!running || dragging || !sampledAt) return position
@@ -311,7 +348,7 @@ const Lyrics = (() => {
     edit = null,
     opening = false,
     covering = null
-  const id = () => (mobile ? current : current?.file)
+  const id = () => (mobile ? current : track()?.file)
   function close() {
     if (mobile && full) send('focus', { on: stage.classList.contains('immersed') })
     const panel = stage.querySelector('.verses')
@@ -370,6 +407,27 @@ const Lyrics = (() => {
     opening = true
     render()
   }
+  async function lookUp(song) {
+    song.look = 'busy'
+    const query = lyricQuery(song)
+    const result = query.title
+      ? await findLyrics({ ...query, seconds: song.seconds, titles: artistTitles(query.artist) + song.title + song.artist })
+      : {}
+    // The song may have changed meanwhile: these are then nobody's lyrics.
+    if (track() !== song || song.lyrics) return
+    song.look = lyricOutcome(result)
+    if (result.lines?.length) song.lyrics = JSON.stringify(result.lines)
+    refresh()
+  }
+  function refresh() {
+    if (!active) return
+    stage.querySelector('.verses')?.remove()
+    render()
+  }
+  // A library song has been looked up while it may be on show.
+  function looked(file) {
+    if (id() === file) refresh()
+  }
   let cachedKey, cachedText
   function loaded(key, text) {
     if (!active || track()?.lyrics !== key) return
@@ -393,6 +451,13 @@ const Lyrics = (() => {
     if (!Array.isArray(lines)) lines = []
     last = -2
     stage.classList.add('sing')
+    const own = track()
+    let look = lyricLooks.get(lyricLookKey(own))
+    if (autoLyricsOn() && !own.lyrics && !look && !libraryHeld()) {
+      look = 'busy'
+      wantLyrics(own, 0)
+    }
+    const waiting = look === 'busy'
     const panel = document.createElement('section')
     panel.className = 'verses'
     panel.innerHTML =
@@ -402,7 +467,9 @@ const Lyrics = (() => {
       button('collapse', '收起歌詞') +
       '</nav><article>' +
       (lines.map((l, i) => '<p' + (l.ms != null ? ' class="seekable" data-i="' + i + '"' : '') + '>' + esc(l.text) + '</p>').join('') ||
-        '<div class="noLyrics"><p>尚無歌詞</p><button type="button" class="pill autoFind">' + icon('search') + '自動找歌詞</button></div>') +
+        (waiting ? '<div class="noLyrics"><p>正在找歌詞…</p></div>'
+          : '<div class="noLyrics"><p>' + esc(look && look !== 'found' ? look : '尚無歌詞') + '</p><button type="button" class="pill autoFind">' + icon('search') +
+            (look ? '重新找歌詞' : '找歌詞') + '</button></div>')) +
       '</article>'
     const follow = document.createElement('button')
     follow.className = 'followTime'
@@ -451,7 +518,7 @@ const Lyrics = (() => {
       })
       observer.observe(panel)
     }
-    const [expand, pencil, x] = panel.querySelectorAll('button')
+    const [expand, pencil, x] = ['全螢幕歌詞', '編輯歌詞', '收起歌詞'].map((name) => panel.querySelector('nav [aria-label="' + name + '"]'))
     expand.onclick = () => {
       full = !full
       stage.classList.toggle('verseFull', full)
@@ -463,7 +530,20 @@ const Lyrics = (() => {
     }
     pencil.onclick = () => editor()
     const autoFind = panel.querySelector('.autoFind')
-    if (autoFind) autoFind.onclick = () => editor(true)
+    if (autoFind) autoFind.onclick = () => finder({
+      song: own,
+      seconds: length() / 1000,
+      root: document.body,
+      useLabel: '使用這份歌詞',
+      use(lines) {
+        const value = JSON.stringify(lines)
+        const key = lyricId(own)
+        if (mobile) (tracks.get(key) || own).lyrics = value
+        else for (const t of [...songs, ...queue, ...albums.flatMap((a) => a.tracks), own]) if (t.file === key) t.lyrics = value
+        send('lyrics', { id: key, value })
+        looked(key)
+      },
+    })
     x.onclick = close
     panel.onclick = (e) => e.stopPropagation()
     // Placed last, once the panel has its final size (phones size it to the progress bar).
@@ -489,7 +569,8 @@ const Lyrics = (() => {
     let n = lines.findIndex((l) => l.ms > clock())
     n = n < 0 ? lines.length - 1 : n - 1
     const article = stage.querySelector('.verses article')
-    if (!article || last === n) return
+    if (!article) return
+    if (last === n) return
     last = n
     article.querySelectorAll('.live').forEach((el) => el.classList.remove('live'))
     let first = n
@@ -506,8 +587,64 @@ const Lyrics = (() => {
       })
     }
   }
-  // autoFind: opened from "自動找歌詞"; look the song up at once and fill the editor with it.
-  function editor(autoFind = false) {
+  const stamp = (ms) => time(ms / 1000) + '.' + String(Math.floor((ms % 1000) / 10)).padStart(2, '0')
+  // The search window: names to check, a preview, and use(lines) for the ones chosen.
+  function finder({ song, seconds, root, useLabel, filled = () => false, use }) {
+    const meta = lyricQuery(song)
+    const panel = document.createElement('dialog')
+    panel.className = 'lyricHelp lyricFind'
+    panel.innerHTML = '<div class="heading"><h2>找歌詞</h2>' + button('x', '關閉') + '</div>' +
+      '<p class="hint">請確認歌名和藝人正確，不正確可能找不到或找錯，可以直接修改。這裡的修改只用來搜尋，不會改歌曲資訊。</p>' +
+      '<label>歌名<input class="findTitle" maxlength="160"></label><label>藝人<input class="findArtist" maxlength="160"></label>' +
+      '<p class="findStatus" role="status"></p><div class="findPreview"></div>' +
+      '<div class="actions"><button type="button" class="findGo pill">搜尋</button></div>'
+    const [titleField, artistField] = panel.querySelectorAll('input')
+    titleField.value = meta.title
+    artistField.value = meta.artist
+    const status = panel.querySelector('.findStatus'), preview = panel.querySelector('.findPreview'),
+      actions = panel.querySelector('.actions')
+    const shut = () => { panel.close(); panel.remove() }
+    panel.querySelector('.heading button').onclick = shut
+    panel.oncancel = e => { e.preventDefault(); shut() }
+    let found = null
+    async function search() {
+      const title = titleField.value.trim(), artist = artistField.value.trim()
+      if (!title) return (status.textContent = '請填寫歌名')
+      status.textContent = '搜尋中…'
+      preview.replaceChildren()
+      actions.innerHTML = '<button type="button" class="findGo pill" disabled>搜尋</button>'
+      const result = await findLyrics({ title, artist, seconds, titles: artistTitles(artist) })
+      if (!panel.isConnected) return
+      found = result.lines?.length ? result : null
+      actions.innerHTML = found
+        ? '<button type="button" class="findGo">重新搜尋</button><button type="button" class="findUse pill">' + useLabel + '</button>'
+        : '<button type="button" class="findGo pill">重新搜尋</button>'
+      if (result.error) status.textContent = '無法連線到 LRCLIB，請檢查網路後再試一次。'
+      else if (result.instrumental) status.textContent = 'LRCLIB 標示這首是純音樂，沒有歌詞。'
+      else if (!found) status.textContent = '找不到歌詞。可能是歌名或藝人不正確，或 LRCLIB 沒有這首歌。'
+      else {
+        const timed = found.lines[0].ms != null
+        status.textContent = '找到「' + found.match + '」，' + (timed ? '有時間' : '沒有時間') + '，共 ' + found.lines.length + ' 句。' +
+          (filled() ? '放進編輯器會取代目前的歌詞，可以按上一步復原。' : '')
+        preview.innerHTML = found.lines.slice(0, 8).map(l => '<p>' + (l.ms != null ? '<span>' + stamp(l.ms) + '</span>' : '') + esc(l.text) + '</p>').join('') +
+          (found.lines.length > 8 ? '<p class="more">…</p>' : '')
+      }
+      bind()
+    }
+    function bind() {
+      panel.querySelector('.findGo').onclick = search
+      const chosen = panel.querySelector('.findUse')
+      if (chosen) chosen.onclick = () => {
+        use(found.lines)
+        shut()
+      }
+    }
+    bind()
+    for (const field of [titleField, artistField]) field.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) search() }
+    root.append(panel)
+    panel.showModal()
+  }
+  function editor() {
     const song = track(),
       songId = id(),
       songLength = length()
@@ -563,7 +700,6 @@ const Lyrics = (() => {
         restore()
       }
     })
-    const stamp = (ms) => time(ms / 1000) + '.' + String(Math.floor((ms % 1000) / 10)).padStart(2, '0')
     let focus
     function select(row) {
       focus?.classList.remove('picked')
@@ -698,80 +834,18 @@ const Lyrics = (() => {
     later.onclick = () => shift(250)
     // Looks a song up on LRCLIB with names the user has checked; the result only fills the
     // editor (undoable) and is written when the user saves.
-    async function autoSearch() {
-      const meta = lyricQuery(song)
-      if (!meta.title) return findDialog()
-      toast('正在從 LRCLIB 找歌詞…')
-      const result = await findLyrics({ ...meta, seconds: songLength / 1000, titles: artistTitles(meta.artist) })
-      if (!root.isConnected) return
-      if (result.lines?.length) {
+    const findDialog = () => finder({
+      song,
+      seconds: songLength / 1000,
+      root,
+      useLabel: '放進編輯器',
+      filled: () => snapshot().some(r => r.text.trim()),
+      use(lines) {
         remember()
-        fill(result.lines)
-        toast('已找到「' + result.match + '」，確認後按「儲存」')
-      } else
-        findDialog(result.error ? '無法連線到 LRCLIB，請檢查網路後再試一次。'
-          : result.instrumental ? 'LRCLIB 標示這首是純音樂，沒有歌詞。'
-          : '沒有自動找到歌詞。可能是歌名或藝人不正確，或 LRCLIB 沒有這首歌；可以修改後重新搜尋。')
-    }
-    function findDialog(message = '') {
-      const meta = lyricQuery(song)
-      const panel = document.createElement('dialog')
-      panel.className = 'lyricHelp lyricFind'
-      panel.innerHTML = '<div class="heading"><h2>找歌詞</h2>' + button('x', '關閉') + '</div>' +
-        '<p class="hint">請確認歌名和藝人正確，不正確可能找不到或找錯，可以直接修改。這裡的修改只用來搜尋，不會改歌曲資訊。</p>' +
-        '<label>歌名<input class="findTitle" maxlength="160"></label><label>藝人<input class="findArtist" maxlength="160"></label>' +
-        '<p class="findStatus" role="status"></p><div class="findPreview"></div>' +
-        '<div class="actions"><button type="button" class="findGo pill">搜尋</button></div>'
-      const [titleField, artistField] = panel.querySelectorAll('input')
-      titleField.value = meta.title
-      artistField.value = meta.artist
-      const status = panel.querySelector('.findStatus'), preview = panel.querySelector('.findPreview'),
-        actions = panel.querySelector('.actions')
-      status.textContent = message
-      const shut = () => { panel.close(); panel.remove() }
-      panel.querySelector('.heading button').onclick = shut
-      panel.oncancel = e => { e.preventDefault(); shut() }
-      let found = null
-      async function search() {
-        const title = titleField.value.trim(), artist = artistField.value.trim()
-        if (!title) return (status.textContent = '請填寫歌名')
-        status.textContent = '搜尋中…'
-        preview.replaceChildren()
-        actions.innerHTML = '<button type="button" class="findGo pill" disabled>搜尋</button>'
-        const result = await findLyrics({ title, artist, seconds: songLength / 1000, titles: artistTitles(artist) })
-        if (!panel.isConnected) return
-        found = result.lines?.length ? result : null
-        actions.innerHTML = found
-          ? '<button type="button" class="findGo">重新搜尋</button><button type="button" class="findUse pill">放進編輯器</button>'
-          : '<button type="button" class="findGo pill">重新搜尋</button>'
-        if (result.error) status.textContent = '無法連線到 LRCLIB，請檢查網路後再試一次。'
-        else if (result.instrumental) status.textContent = 'LRCLIB 標示這首是純音樂，沒有歌詞。'
-        else if (!found) status.textContent = '找不到歌詞。可能是歌名或藝人不正確，或 LRCLIB 沒有這首歌。'
-        else {
-          const timed = found.lines[0].ms != null
-          const filled = snapshot().some(r => r.text.trim())
-          status.textContent = '找到「' + found.match + '」，' + (timed ? '有時間' : '沒有時間') + '，共 ' + found.lines.length + ' 句。' +
-            (filled ? '放進編輯器會取代目前的歌詞，可以按上一步復原。' : '')
-          preview.innerHTML = found.lines.slice(0, 8).map(l => '<p>' + (l.ms != null ? '<span>' + stamp(l.ms) + '</span>' : '') + esc(l.text) + '</p>').join('') +
-            (found.lines.length > 8 ? '<p class="more">…</p>' : '')
-        }
-        bind()
-      }
-      function bind() {
-        panel.querySelector('.findGo').onclick = search
-        const use = panel.querySelector('.findUse')
-        if (use) use.onclick = () => {
-          remember()
-          fill(found.lines)
-          shut()
-          toast('已放進編輯器，確認後按「儲存」')
-        }
-      }
-      bind()
-      for (const field of [titleField, artistField]) field.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) search() }
-      root.append(panel)
-      panel.showModal()
-    }
+        fill(lines)
+        toast('已放進編輯器，確認後按「儲存」')
+      },
+    })
     clear.onclick = () => {
       remember()
       for (const row of box.children) row.children[1].value = ''
@@ -801,7 +875,6 @@ const Lyrics = (() => {
       msg.textContent = stamp(+range.value)
     }
     edit = { range, paint, drag: false, done, same }
-    if (autoFind) autoSearch()
     bindScrub(
       range,
       (v) => {
@@ -856,7 +929,7 @@ const Lyrics = (() => {
     if ((edit || active) && !document.hidden) tick()
   }, 120)
   return {
-    toggle,loaded,
+    toggle, loaded, looked,
     back() {
       if (edit) {
         edit.done()

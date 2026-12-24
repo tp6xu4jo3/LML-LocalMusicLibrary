@@ -1,6 +1,8 @@
 'use strict'
-function dialog(title, body) {
+function dialog(title, body, back = '') {
   modal.innerHTML = heading(title, btn('dismiss', 'x', '關閉', 'round')) + body
+  // back: the action that leads back, or the name of a settings page.
+  if (back) modal.querySelector('.heading').insertAdjacentHTML('afterbegin', btn(settingsPages[back] ? 'setting' : back, 'back', '返回', 'round', back))
   modal.querySelectorAll('.songChoices,.batchFields,.albumImpact,details').forEach((el) => overlayScroll(el))
   if (!modal.open) modal.showModal()
 }
@@ -97,7 +99,7 @@ function downloadSummary(d) {
     reused = d.results?.filter((r) => r.reused).length || 0
   const parts = []
   if (d.total) parts.push('處理進度 ' + d.position + ' / ' + d.total)
-  if (added) parts.push('已加入 ' + added + ' 首')
+  if (added) parts.push((d.refetch ? '已補回 ' : '已加入 ') + added + ' 首')
   if (reused) parts.push('沿用 ' + reused + ' 份音源')
   if (d.skipped) parts.push('已跳過 ' + d.skipped + ' 首 Premium／會員限定歌曲')
   if (d.failure) parts.push(d.failure)

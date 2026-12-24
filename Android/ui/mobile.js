@@ -23,6 +23,9 @@ const art = (o) => image(o.cover || group('albums', o.coverAlbum)?.cover, o.art 
 const names = (title, small) =>
   '<span class="cut"><b>' + esc(title) + '</b><small>' + esc(small) + '</small></span>'
 const title = (t) => t.title || t.name
+// The song in the player, for the shared code.
+const shownSong = () => tracks.get(current)
+const playPaused = () => !running
 const brand = $('.brand')
 brand.dataset.a = 'version'
 brand.setAttribute('role', 'button')
@@ -71,6 +74,7 @@ function demoProgress(percent, error = '') {
 }
 function intro(message) {
   switchMusic(false)
+  localStorage.newHere = 'yes'
   db = null
   footer.hidden = stage.hidden = true
   $('#tools').innerHTML = ''
@@ -84,12 +88,14 @@ function intro(message) {
     '</section>'
   motion()
 }
-function receive(data, installed, available, name) {
+// gone: songs whose file is not on the phone. They stay in the library and are not shown.
+function receive(data, installed, available, name, gone = []) {
   if (name) appVersion = String(name).replace(/^v?/, 'v')
   db = data
   version = installed
   latest = available
-  tracks = new Map(db.tracks.map((t) => [t.id, t]))
+  gone = new Set(gone)
+  tracks = new Map(db.tracks.filter((t) => !gone.has(t.id)).map((t) => [t.id, t]))
   all = [...tracks.keys()]
   if (lyricBase && !busy && !downloaded()) lyricBase = null
   if (!volumeSent) {
@@ -116,9 +122,9 @@ function receive(data, installed, available, name) {
   pendingOrder = null
   remix()
   $('#tools').innerHTML =
-    button('search', 'search', '搜尋') + label('download', icon('download') + '下載', 'get') + musicButton()
+    button('search', 'search', '搜尋') + button('download', 'download', '下載', 'get') + musicButton() + button('setting', 'gear', '設定', 'gear')
   if (!tracks.has(current)) current = all[0] || ''
-  if (!current) {
+  if (!tracks.get(current)) {
     stage.hidden = true
     stage.replaceChildren()
     footer.replaceChildren()
@@ -130,9 +136,12 @@ function receive(data, installed, available, name) {
     route = 'home'
     returnArtist = ''
   }
-  footer.hidden = !current
+  footer.hidden = !tracks.get(current)
   draw()
   now()
+  wantIcons()
+  clearTimeout(tourTimer)
+  tourTimer = setTimeout(tourLater, 600)
 }
 function remix() {
   mix = all.slice()
@@ -233,11 +242,12 @@ function artistStrip(items = artists, pin = false) {
 function draw() {
   if (!db) return
   const backBtn = button('back', 'back', '返回', 'round')
+  document.body.classList.toggle('searching', route === 'results')
   let html = ''
   if (route === 'home') {
     shown = mix
     html =
-      '<section class="hero"><canvas class="wave"></canvas><div><h1>我的音樂庫</h1><p>' +
+      '<section class="hero"><canvas class="wave"></canvas><div><h1>' + esc(libraryTitle()) + '</h1><p>' +
       db.albums.length +
       ' 張專輯　·　' +
       all.length +
@@ -327,7 +337,7 @@ function draw() {
           })
     html =
       backBtn +
-      head(route === 'all' ? '全部歌曲' : '搜尋「' + subject + '」') +
+      head('全部歌曲') +
       playControls(false, true) +
       rows(ids)
     if (route === 'results') {
@@ -340,13 +350,47 @@ function draw() {
         ['artists','藝人',ar,()=>artistStrip(ar)],
         ['lists','播放清單',ll,()=>ll.map(listCard).join('')],
       ])
-      html = backBtn + head('搜尋結果',result.tabs) + result.body
+      if (!subject) shown = []
+      // The field stays as it is while the results below it change, so typing goes on.
+      if (!page.querySelector('.searchBar')) {
+        page.innerHTML = '<div class="searchBar">' + backBtn + '<input type="search" enterkeyhint="search" autocomplete="off" maxlength="200" aria-label="搜尋" placeholder="歌曲、專輯、藝人或播放清單"></div><div class="found"></div>'
+        bindSearch(page.querySelector('.searchBar input'))
+      }
+      page.querySelector('.found').innerHTML = !subject ? '' : result.tabs + result.body
+      syncSelection()
+      motion()
+      return
     }
   }
   page.innerHTML = html
   syncSelection()
   syncStart()
   motion()
+}
+function openSearch() {
+  go('results')
+  const field = page.querySelector('.searchBar input')
+  field.value = ''
+  field.focus()
+}
+function bindSearch(field) {
+  let later
+  field.value = subject
+  const look = () => {
+    clearTimeout(later)
+    if (route !== 'results' || !field.isConnected || subject === field.value.trim()) return
+    subject = field.value.trim()
+    draw()
+  }
+  field.oninput = () => {
+    clearTimeout(later)
+    later = setTimeout(look, 150)
+  }
+  field.onkeydown = (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return
+    look()
+    field.blur()
+  }
 }
 function syncStart() {
   const mixBtn = $('.mixMode')
@@ -373,12 +417,22 @@ function go(next, id = '') {
   motion()
 }
 function back() {
+  const over = $('#tour .skip') || $('dialog.lyricHelp[open] .heading button')
+  if (over) {
+    over.click()
+    return true
+  }
   if (modal.open) {
-    modal.close()
+    if (dialogBack) dialogBack()
+    else modal.close()
+    return true
+  }
+  if (openList()) {
+    hideSites()
     return true
   }
   if (inMusic) {
-    const pop = $('.actionPopup')
+    const pop = $('.actionPopup:not(.peek)')
     if (pop) pop.remove()
     else LML.musicBack()
     return true
@@ -405,7 +459,7 @@ function back() {
 }
 function initialQueue() {
   const o = albumsBySong.get(current)
-  return o ? members(o) : db.singles.includes(current) ? db.singles.slice() : [current]
+  return o ? members(o) : db.singles.includes(current) ? db.singles.filter((id) => tracks.has(id)) : [current]
 }
 function initialOrder() {
   const ids = initialQueue()
@@ -467,11 +521,15 @@ function now() {
   if (!t) return
   setPattern(current)
   clearMotion()
+  const art = cover(t),
+    by = artistLink(t.artist),
+    album = albumsBySong.get(current)
   redraw(
     footer,
-    label('expand', img(cover(t)) + songNames(t), 'now').replace('<button ', '<button id="now" ') +
+    label('expand', '<span class="nowArt">' + img(art) + '</span><span class="cut"><span class="titleLine"><b>' + esc(title(t)) + '</b>' + qualityBadge(t.quality) + '</span><small>' + by + '</small></span>', 'now')
+      .replace('<button ', '<button id="now" ') +
     button('prev', 'prev', '上一首') +
-    button('toggle', running ? 'pause' : 'play', '播放或暫停', 'white') +
+    button('toggle', 'play', '播放或暫停', 'white') +
     button('next', 'next', '下一首') +
     '<progress max="1" value="0"></progress>',
     ['[data-a=prev]', '[data-a=toggle]', '[data-a=next]'],
@@ -480,26 +538,15 @@ function now() {
     stage,
     button('stageMore', 'more', '歌曲選項', 'round stageMore') +
     button('back', 'x', '收起', 'round') +
-    '<canvas class="wave"></canvas><div class="scene">' +
-    img(cover(t)) +
-    '</div><div class="meta"><h2 class="cut">' +
-    esc(title(t)) +
-    '</h2><small>' +
-    artistLink(t.artist) +
-    '　·　' +
-    (albumsBySong.has(current)
-      ? '<span class="artistLink" data-a="albums" data-v="' +
-        esc(albumsBySong.get(current).id) +
-        '">' +
-        esc(albumsBySong.get(current).title) +
-        '</span>'
-      : '單曲') +
+    '<canvas class="wave"></canvas><div class="scene"><img alt="" draggable="false" data-a="coverToggle" src="' + art + '"></div><div class="meta"><div class="titleLine"><h2 class="cut">' + esc(title(t)) + '</h2>' + qualityBadge(t.quality) + '</div><small>' +
+    by +
+    '　·　' + (album ? '<span class="artistLink" data-a="albums" data-v="' + esc(album.id) + '">' + esc(album.title) + '</span>' : '單曲') +
     '</small></div><div class="timeline">' +
     slide('播放進度', 1000) +
     '<div><time></time><time></time></div></div><div class="controls">' +
     button('shuffle', 'shuffle', '隨機') +
     button('prev', 'prev', '上一首') +
-    button('toggle', running ? 'pause' : 'play', '播放或暫停', 'white') +
+    button('toggle', 'play', '播放或暫停', 'white') +
     button('next', 'next', '下一首') +
     button('repeat', 'repeat', '循環') +
     '</div>' +
@@ -510,7 +557,6 @@ function now() {
     '</div>',
     ['.controls', '.songLinks'],
   )
-  $$('[data-a=toggle]').forEach((b) => (b.innerHTML = icon(running ? 'pause' : 'play')))
   setVolume(volume, false)
   if (!$('#stage .volume').onpointerdown) bindKnob($('#stage .volume'))
   bindSlide(
@@ -654,7 +700,11 @@ function bindKnob(knob) {
     e.preventDefault()
   }
 }
+// The player's buttons as they stand.
 function modes() {
+  const face = playPaused() ? 'play' : 'pause'
+  for (const b of $$('[data-a=toggle]'))
+    if (b.dataset.face !== face) b.innerHTML = icon((b.dataset.face = face))
   $('#stage [data-a=shuffle]').classList.toggle('active', random)
   const r = $('#stage [data-a=repeat]')
   r.classList.toggle('active', repeat !== 0)
@@ -692,8 +742,8 @@ function statusUpdate(id, playing, ms, total, shuffle, loop) {
   if (playing !== running || changed) {
     running = playing
     audio.paused = !playing
-    $$('[data-a=toggle]').forEach((b) => (b.innerHTML = icon(playing ? 'pause' : 'play')))
     motion()
+    if (playing) wantLyrics(tracks.get(current))
   }
   if (!dragging) progress(position / Math.max(1, duration))
   modes()
@@ -717,63 +767,20 @@ function play(ids, id, shuffle = false, resume = false, order = null, open = tru
   send('play', { ids, id: target, shuffle, repeat, resume, order })
   if (open) immerse(target)
 }
-function show(name, body, fn) {
+// back: what the back button of the window, and the phone's own, lead to.
+let dialogBack = null
+function show(name, body, fn, back = null) {
   modal.innerHTML = head(name, button('close', 'x', '關閉', 'round')) + body
   dialogAction = fn
+  dialogBack = back
+  if (back) modal.querySelector('.heading').insertAdjacentHTML('afterbegin', button('dialogBack', 'back', '返回', 'round'))
   if (!modal.open) modal.showModal()
   modal.scrollTop = 0
   motion()
 }
+// As on the desktop: back is a settings page's name, or a function.
+const dialog = (name, body, back = '') => show(name, body, null, typeof back === 'function' ? back : settingsPages[back] || null)
 modal.onclose = motion
-// The YouTube Music tab. The app draws the site below this page (MusicTab.java,
-// MusicTab.swift) and slides it in while the page's own part slides out. The page stays on top, so
-// its windows open over the site.
-const musicTop = () => Math.round($('header').getBoundingClientRect().height * devicePixelRatio)
-const musicFace = () =>
-  inMusic
-    ? '<img src="mark.png" alt="回到 LML">'
-    : musicIcon.replace('<svg ', '<svg role="img" aria-label="YouTube Music" ')
-const musicButton = () =>
-  LML.music ? '<button data-a="music" class="music">' + musicFace() + '</button>' : ''
-function switchMusic(on = !inMusic) {
-  if (on !== inMusic) LML.music(on, musicTop())
-}
-// The app says when the slide starts, so both halves move together.
-function musicShown(on) {
-  inMusic = on
-  if (on) placeMusicWait()
-  if (on) document.activeElement?.blur()
-  document.body.classList.add('seeThrough')
-  document.body.classList.toggle('inMusic', on)
-  for (const part of $$('main,footer,#stage,.selectionTools')) part.inert = on
-  const button = $('#tools .music')
-  if (button) button.innerHTML = musicFace()
-  motion()
-}
-if (LML.music) {
-  // Touches below the header go to the site, unless one of LML's windows is open over it.
-  let covered = false
-  const watch = new MutationObserver(() => {
-    const on = modal.open || !!$('.actionPopup')
-    if (on !== covered) LML.musicCover((covered = on))
-  })
-  watch.observe(document.body, { childList: true })
-  watch.observe(modal, { attributes: true, attributeFilter: ['open'] })
-  window.addEventListener('resize', () => {
-    if (!inMusic) return
-    placeMusicWait()
-    LML.music(true, musicTop())
-  })
-  // Downloads open over the site. The logo and search belong to LML and come back first.
-  document.addEventListener(
-    'click',
-    (e) => {
-      const a = inMusic && e.target.closest('header [data-a]')?.dataset.a
-      if (a && a !== 'music' && a !== 'download') switchMusic(false)
-    },
-    true,
-  )
-}
 function menu(name, items) {
   show(name, actionMenu(items.map(([name],i)=>({name,i})),({name,i},style)=>label('option',esc(name),style,i)), (i) => {
     modal.close()
@@ -951,7 +958,7 @@ function chooseSongs() {
       if (!list) return modal.close()
       const selected = $$('dialog input:checked').map((c) => c.value)
       list.trackIds = [
-        ...list.trackIds.filter((k) => selected.includes(k)),
+        ...list.trackIds.filter((k) => selected.includes(k) || !tracks.has(k)),
         ...selected.filter((k) => !list.trackIds.includes(k)),
       ]
       modal.close()
@@ -1026,6 +1033,7 @@ function options(anchor, ids, inQueue = false, fromRow = false) {
   ]
   items.push(['編輯', () => editMetadata('tracks',ids,cover(tracks.get(ids[0])))])
   if (ids.length === 1) items.push(['插入下一首播放', () => playNext(ids[0])])
+  if (ids.length === 1 && manySites) items.push(['音訊詳細資訊', () => showAudio(ids[0])])
   if (fromRow && ids.length === 1) {
     const t = tracks.get(ids[0])
     if (artists.some(a=>a.name===t.artist)) items.push(['跳轉到藝人',()=>go('artist',t.artist)])
@@ -1078,28 +1086,11 @@ document.onclick = (e) => {
     return
   }
   if (b.dataset.a === 'version') {
-    // The logo goes home, like the desktop one, and still shows which version is installed.
+    // The logo goes home, like the desktop one.
     if (db && b.closest('header') && (route !== 'home' || !stage.hidden || modal.open)) {
       if (stage.classList.contains('immersed')) focusSong(false)
       go('home')
     }
-    // The badge is a button into the About page; it stays long enough to be tapped.
-    document.querySelector('.versionBadge')?.remove()
-    const badge = document.createElement('button')
-    badge.type = 'button'
-    badge.className = 'versionBadge'
-    badge.dataset.a = 'about'
-    badge.innerHTML = '關於 <small>' + esc(appVersion || 'v' + releases[0][0]) + '</small>'
-    document.body.append(badge)
-    setTimeout(() => badge.remove(), 2600)
-    return
-  }
-  if (b.dataset.a === 'about' || b.dataset.a === 'terms') {
-    const terms = b.dataset.a === 'terms'
-    if (terms) keepLinks()
-    else b.remove()
-    show('關於 LML', aboutBody())
-    wireAbout(modal, appVersion || 'v' + releases[0][0], (url) => send('openLink', { url }), terms ? 'terms' : 'version')
     return
   }
   const { a, v } = b.dataset
@@ -1125,8 +1116,18 @@ document.onclick = (e) => {
       break
     case 'art':
       break
+    case 'dialogBack':
+      dialogBack()
+      break
+    case 'setting':
+      settingsPages[v || 'settings']()
+      break
+    case 'terms':
+      keepLinks()
+      showHistory('terms', () => (LML.downloads ? LML.downloads() : downloads()))
+      break
     case 'music':
-      switchMusic()
+      pressMusic()
       break
     case 'download':
       if (LML.importAudio) LML.importAudio()
@@ -1159,7 +1160,7 @@ document.onclick = (e) => {
       return
     case 'search':
       searchCategory = 'songs'
-      promptName('搜尋歌曲、專輯、藝人或播放清單', '', (q) => go('results', q))
+      openSearch()
       break
     case 'queue':
       send(a)
@@ -1231,12 +1232,18 @@ document.onclick = (e) => {
       pendingOrder = null
       modes()
       send(a)
-
       break
     case 'repeat':
       repeat = (repeat + 1) % 3
       modes()
       send(a)
+      break
+    case 'coverToggle':
+      // Hidden under the lyrics or in immersion, the cover is no button.
+      if (stage.matches('.sing,.immersed')) break
+      flashCover()
+      if (hasService) send('toggle')
+      else initialPlay('toggle')
       break
     case 'toggle':
     case 'next':
@@ -1441,6 +1448,7 @@ function downloadProgress(text, done = false, ok = false, percent = null) {
   if (done) downloaded()
   downloadState = text
   busy = !done
+  if (done && running) wantLyrics(tracks.get(current))
   // A cancelled download or import stops the bar where it was, in grey.
   const cancelled = done && downloadCancelling
   if (done) downloadPaused = downloadCancelling = false

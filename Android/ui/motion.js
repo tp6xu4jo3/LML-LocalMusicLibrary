@@ -29,12 +29,12 @@ function samples() {
   }
   return true
 }
+// The lines fall back to rest from where they are; only what was heard is forgotten.
 function clearMotion() {
   resetDrums()
   smooth.fill(0)
-  levels.fill(0)
   fft.fill(0)
-  bass = mid = lastSample = 0
+  lastSample = 0
 }
 function motion() {
   const canvas =
@@ -44,7 +44,8 @@ function motion() {
   const shown =
     canvas && canvas.getBoundingClientRect().bottom > document.querySelector('header').offsetHeight
   visibleCanvas = shown ? canvas : null
-  const active = !!visibleCanvas && !audio.paused
+  // Song mode without its moving lines has nothing to listen for.
+  const active = !!visibleCanvas && !audio.paused && !(stageStill && canvas.closest('#stage'))
   if (analyzing !== active) {
     analyzing = active
     LML.visual(active)
@@ -82,7 +83,7 @@ function paint(ms) {
     if (samples()) detectDrums(ms)
   }
   // Full frame rate while the art is zooming in or out of immersion, so the move stays smooth.
-  if (!easing && ms - lastFrame < (audio.paused ? 42 : 22)) return
+  if (!easing && ms - lastFrame < (audio.paused && ms - settle.at > 420 ? 42 : 22)) return
   const dt = Math.min(80, ms - lastFrame)
   lastFrame = ms
   spectrum(dt, ms)
@@ -110,10 +111,27 @@ function paint(ms) {
       c.lmlSize = size
     }
   }
+  const hero = c.closest('.hero'),
+    frame = hero ? null : songFrame(c, w, h, dt)
+  if (!hero && stageStill) {
+    // One still drawing, or nothing over a picture of one's own; drawn again only when it moves.
+    const pictured = stage.classList.contains('pictured'),
+      key = [c.width, c.height, w, h, pattern, twist, pictured, ...Object.values(frame).map((n) => n.toFixed(2))].join()
+    if (c.lmlStill === key) return
+    c.lmlStill = key
+    g.setTransform(c.width / w, 0, 0, c.height / h, 0, 0)
+    g.clearRect(0, 0, w, h)
+    if (pictured) return
+    g.translate(frame.x, frame.y)
+    g.scale(frame.stretch, 1)
+    lightOrbits(g, pattern, 0, twist, new Float32Array(levels.length), frame.size, 264)
+    return
+  }
+  c.lmlStill = ''
   g.setTransform(c.width / w, 0, 0, c.height / h, 0, 0)
   g.clearRect(0, 0, w, h)
-  if (c.closest('.hero')) drawLibraryWave(g, w, h, dt, ms)
-  else drawImmersion(g, w, h, false, ms, songFrame(c,w,h,dt))
+  if (hero) drawLibraryWave(g, w, h, dt, ms)
+  else drawImmersion(g, w, h, false, ms, frame)
 }
 // Start drawing at full rate right away when the stage changes layout (immersion on or off).
 function easeMotion() {

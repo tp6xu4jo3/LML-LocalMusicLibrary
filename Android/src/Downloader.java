@@ -273,6 +273,54 @@ final class Downloader {
     }
   }
 
+  // Songs whose file is gone, fetched from where they came. What failed is kept with its reason.
+  int refetch(List<String> ids) throws Exception {
+    List<JSONObject> songs = new ArrayList<>();
+    for (String id : ids) {
+      JSONObject t = lib.view.tracks.get(id);
+      if (t != null && lib.song(id) == null && Backup.source(t) != null) songs.add(t);
+    }
+    links = songs.size();
+    int bad = 0;
+    for (JSONObject t : songs) {
+      hold();
+      String id = t.getString("id"), file = t.optString("file"), form = file.substring(file.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+      // The kind of file it was. Opus is what the sites give, so that is taken as it comes.
+      if (form.equals("ogg")) form = "vorbis";
+      else if (!form.matches("mp3|m4a|wav|flac|aac")) form = "best";
+      request.put("kind", "Singles").put("format", form).put("again", id);
+      try {
+        one(Backup.source(t));
+        Backup.problems.remove(id);
+      } catch (Exception e) {
+        if (cancelled) throw new Cancelled();
+        Backup.problems.put(id, plainly(String.valueOf(e.getMessage())));
+        bad++;
+      }
+      link++;
+    }
+    return bad;
+  }
+
+  static String plainly(String problem) {
+    String[][] known = {
+      { "\\bprivate\\b", "已設為私人" },
+      { "getaddrinfo|timed out|unable to connect|connection (?:refused|reset|aborted)|failed to resolve|unable to resolve", "網路連線失敗" },
+      { "not available in your|geo.?restrict|in your country", "這個地區無法播放" },
+      { "confirm your age|age.?restrict", "有年齡限制" },
+      { "unavailable|removed|terminated|no longer|http error 404|http error 410", "已下架或找不到" },
+    };
+    String low = problem.toLowerCase(Locale.ROOT);
+    for (String[] k : known) if (java.util.regex.Pattern.compile(k[0]).matcher(low).find()) return k[1];
+    problem = problem.replaceFirst("^(yt-dlp \\(-?\\d+\\) )?ERROR:\\s*(\\[[^\\]]*\\]\\s*([^\\s:]+:\\s*)?)?", "");
+    return problem.length() > 160 ? problem.substring(0, 160) + "…" : problem;
+  }
+
+  // Which song of those asked for.
+  String nth(int start) {
+    return request.has("again") ? "第 " + link + "/" + links + " 首" : prefix() + "第 " + (count - start + 1) + " 首";
+  }
+
   String prefix() {
     return links > 1 ? "第 " + link + "/" + links + " 個連結 · " : "";
   }
@@ -313,7 +361,7 @@ final class Downloader {
           "-o",
           "%(id)s.%(ext)s",
           "--print",
-          "after_move:LML%(.{filepath,title,artist,uploader,playlist_title,album,id,duration,acodec,abr,extractor_key})j"
+          "after_move:LML%(.{filepath,title,artist,uploader,playlist_title,album,id,duration,acodec,abr,extractor_key,webpage_url})j"
         )
       );
       if ("Singles".equals(request.getString("kind"))) Collections.addAll(
@@ -341,7 +389,7 @@ final class Downloader {
           if (line.startsWith("LML_PROGRESS")) {
             String value = line.substring("LML_PROGRESS".length()).replace("%", "").trim();
             if (value.matches("[0-9]+([.][0-9]+)?")) {
-              String note = prefix() + "第 " + (count - start + 1) + " 首 · " + value + "%";
+              String note = nth(start) + " · " + value + "%";
               home.runOnUiThread(() -> home.js("downloadProgress(" + JSONObject.quote(note) + ",false,false," + Double.parseDouble(value) + ")"));
             }
             continue;
@@ -355,11 +403,11 @@ final class Downloader {
           File input = new File(job, new File(meta.getString("filepath")).getName());
           if (!input.isFile()) throw new IOException("找不到音檔");
           hold();
-          status(prefix() + "第 " + (count - start + 1) + " 首 · " + meta.optString("title"));
+          status(nth(start) + " · " + meta.optString("title"));
           stage = "轉換音訊";
           File media = convert(job, input, format, meta.optString("acodec", ""));
           stage = "寫入曲庫";
-          status(prefix() + "正在寫入曲庫 · " + meta.optString("title"));
+          status((request.has("again") ? nth(start) + " · " : prefix()) + "正在寫入曲庫 · " + meta.optString("title"));
           new Imports(home, lib).accept(request, meta, media);
           lib.save();
           count++;

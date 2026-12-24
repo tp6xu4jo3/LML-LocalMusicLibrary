@@ -18,7 +18,7 @@ function downloads(files = false) {
       (files
         ? '<small>檔案</small><div class="pickFiles"><button type="button" class="pill" data-a="pickFiles">' + icon('folder') +
           '選擇檔案</button><span id="picked">尚未選擇檔案</span></div>'
-        : '<small>連結 · 「<button type="button" class="termsLink" data-a="terms">使用條款</button>」</small><textarea id="link" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="貼上 yt-dlp 支援的連結&#10;請只下載已取得授權的內容&#10;一行一個，可一次貼多個"></textarea><small id="linkNote" class="linkNote"></small>') +
+        : '<small>連結 · 「<button type="button" class="termsLink" data-a="terms">使用條款</button>」 · 請只下載已取得授權的內容</small><textarea id="link" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="不支援 Spotify 等受到 DRM 加密保護的平台&#10;一行一個，可一次貼多個"></textarea><small id="linkNote" class="linkNote"></small>') +
       '<small>' + (files ? '匯入類型' : '下載類型') + '</small><select id="kind"><option value="Singles">單一歌曲</option><option value="Albums">專輯</option><option value="Playlists">播放清單</option></select><div id="destination"></div>' +
       (files
         ? ''
@@ -27,8 +27,8 @@ function downloads(files = false) {
             .map((f) => '<option value="' + f + '">' + (f === 'best' ? '自動最佳' : f.toUpperCase()) + '</option>')
             .join('') +
           '</select>') +
-      '<small id="path"></small><label class="autoLyrics"><input type="checkbox" id="autoLyrics"' + (autoLyricsOn() ? ' checked' : '') +
-      '>' + (files ? '匯入' : '下載') + '完成後自動找歌詞（LRCLIB）</label></fieldset><p id="status"></p><progress id="downloadProgressBar" max="100" hidden></progress><button class="pill" data-a="' +
+      '<small id="path"></small>' +
+      '</fieldset><p id="status"></p><progress id="downloadProgressBar" max="100" hidden></progress><button class="pill" data-a="' +
       (files ? 'importStart' : 'fetch') + '" ' +
       (busy ? 'disabled' : '') +
       '>' +
@@ -36,7 +36,6 @@ function downloads(files = false) {
       (files ? '開始匯入' : '開始下載') + '</button><div class="runActions" hidden><button class="pill danger" data-a="cancelDownload">取消</button><button class="pill pauseDownload" data-a="pauseDownload"></button></div>',
   )
   $('#status').textContent = pausedText(downloadState)
-  $('#autoLyrics').onchange = (e) => localStorage.setItem('autoLyrics', e.target.checked ? 'on' : 'off')
   if (busy) {
     $('#downloadProgressBar').hidden = false
     $('dialog fieldset').hidden = true

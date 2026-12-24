@@ -37,7 +37,7 @@ function action(a, i, anchor) {
       break
     case 'terms':
       keepLinks()
-      showHistory('terms')
+      showHistory('terms', 'downloadForm')
       break
     case 'min':
       hideMiniControls()
@@ -79,13 +79,14 @@ function action(a, i, anchor) {
       go(a, i)
       break
     case 'quick':
-      start(albums[i].tracks)
+      start(albums[i].tracks, 0, false, albums[i])
       break
     case 'row':
-      start(shown, i)
+      start(shown, i, false, shownAlbum())
+      stage.hidden = false
       break
     case 'start':
-      start(route === 'home' ? songs : shown, 0, randomStart)
+      start(route === 'home' ? songs : shown, 0, randomStart, shownAlbum())
       break
     case 'mix': {
       const playBtn = page.querySelector('[data-a=start]')
@@ -103,6 +104,9 @@ function action(a, i, anchor) {
     case 'next':
       step(a === 'prev' ? -1 : 1)
       break
+    case 'coverToggle':
+      flashCover()
+      return action('toggle')
     case 'toggle':
       audio.paused ? play(false) : audio.pause()
       break
@@ -140,7 +144,7 @@ function action(a, i, anchor) {
       vol.oninput()
       break
     case 'stage':
-      if (current) stage.hidden = !stage.hidden
+      if (shownSong()) stage.hidden = !stage.hidden
       break
     case 'create':
       editor()
@@ -336,6 +340,7 @@ function action(a, i, anchor) {
           albums[selected].title,
           [
             ['editAlbum', '編輯'],
+            ['albumEq', '等化器（EQ）'],
             ['askAlbum', '刪除專輯', '', true],
           ],
           anchor,
@@ -353,11 +358,20 @@ function action(a, i, anchor) {
     case 'editAlbum':
       editMetadata('albums',[albums[selected].id],albums[selected].image)
       break
+    case 'audioInfo':
+      showAudio(songs[i])
+      break
+    case 'songEq':
+      Eq.open('song', songs[i])
+      break
+    case 'albumEq':
+      Eq.open('album', null, albums[selected])
+      break
     case 'dismiss':
       modal.close()
       break
     case 'lyrics':
-      if (current) {
+      if (shownSong()) {
         stage.hidden = false
         Lyrics.toggle()
       }
@@ -367,7 +381,14 @@ function action(a, i, anchor) {
       dialog('手機裝置','<div class="menuItems"><button data-a="syncLibrary">同步曲庫</button><button data-a="updatePhone">更新手機 App</button></div>')
       break
     case 'music':
+      sitePop()?.remove()
       switchMusic()
+      break
+    case 'settings':
+      showSettings()
+      break
+    case 'setting':
+      settingsPages[anchor.dataset.v]()
       break
     case 'syncLibrary':
       syncPhone('scan')
@@ -379,6 +400,9 @@ function action(a, i, anchor) {
       // Same choices as the phones: download from a link, or add files from this computer.
       if (anchor) actionPopup(anchor, [['下載音樂', downloads], ['從檔案匯入', () => downloads(true)]])
       else downloads()
+      break
+    case 'downloadForm':
+      downloads()
       break
     case 'fetch':
       submitDownload()
@@ -397,6 +421,8 @@ function action(a, i, anchor) {
       break
   }
 }
+// The album whose page these songs are being started from.
+const shownAlbum = () => (route === 'album' && !query.value.trim() ? albums[selected] : null)
 function options(title, items, anchor) {
   actionPopup(anchor, items.filter(Boolean).map(([key,name,value='',danger]) =>
     [name, () => action(key, +value, anchor), danger]))
@@ -409,6 +435,8 @@ function songMenu(i, anchor, jump = true) {
       ['add', '加入播放清單', i],
       ['playNext', '插入下一首播放', i],
       ['editSong', '編輯', i],
+      ['songEq', '等化器（EQ）', i],
+      ['audioInfo', '音訊詳細資訊', i],
       jump && artists.some(x=>x.name===song.artist) && ['songArtist','跳轉到藝人',i],
       jump && albums.some(x=>x.entries.some(e=>e.trackId===song.file)) && ['songAlbum','跳轉到專輯',i],
       route === 'list' && lists[selected]?.files.includes(song.file) && ['unlink', '從這份播放清單移除', i],
@@ -663,9 +691,31 @@ document.addEventListener('pointermove', (e) => {
 document.addEventListener('pointerup', (e) => finishDrag(e))
 document.addEventListener('pointercancel', (e) => finishDrag(e, true))
 window.addEventListener('blur', () => finishDrag(null, true))
+let pressed = { at: 0, x: 0, y: 0 }
+document.addEventListener('pointerdown', (e) => (pressed = { at: e.timeStamp, x: e.clientX, y: e.clientY }), true)
+// The "⋯" button that belongs to what was right-clicked.
+function moreButton(el) {
+  if (el.closest('.lineEditor,.actionPopup,.verses nav')) return null
+  const row = el.closest('.row[data-file]')
+  if (row) {
+    if (!choosing || !row.closest('#page')) return row.querySelector('[data-a=songMore]')
+    return checkedTracks.has(row.dataset.file) ? $('.selectionTools [data-a=bulk]') : null
+  }
+  if (el.closest('dialog')) return null
+  const box = el.closest('.artistHero,.detail,.selectionTools,#stage')
+  return box && box.querySelector('[data-a=artistMore],[data-a=more],[data-a=bulk],[data-a=songMore]')
+}
+document.addEventListener('contextmenu', (e) => {
+  if (e.target.closest('input,textarea')) return
+  e.preventDefault()
+  if (!mini.hidden || drag?.active) return
+  const button = moreButton(e.target)
+  if (!button || button.disabled) return
+  action(button.dataset.a, +button.dataset.v, { at: { x: e.clientX, y: e.clientY }, from: button, dataset: button.dataset })
+})
 document.onclick = (e) => {
-  if (e.target.closest('footer') && !e.target.closest('button,input,[data-a],a,label') && current) {
-    stage.hidden = false
+  if (e.target.closest('footer') && !e.target.closest('button,input,[data-a],a,label') && shownSong()) {
+    stage.hidden = !stage.hidden
     return
   }
   if (performance.now() < blockClick) return
@@ -684,6 +734,8 @@ document.onclick = (e) => {
     return
   }
   const el = e.target.closest('[data-a]')
+  // On the cover only a plain click counts, not a drag or a long press.
+  if (el?.dataset.a === 'coverToggle' && (e.timeStamp - pressed.at > 500 || Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 7)) return
   if (!el && stage.contains(e.target) && !e.target.closest('img,button,.verses')) stage.classList.toggle('artHidden')
   if (el) action(el.dataset.a, +el.dataset.v, el)
 }

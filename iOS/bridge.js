@@ -5,9 +5,13 @@ const LML = {
   importAudio(){
     menu('加入音樂', [
       // iPhone keeps the source's M4A, MP3, FLAC or WAV as it is; there is no converter.
-      ['下載音樂',()=>{downloads();document.querySelector('#format').innerHTML='<option value="best">自動最佳 · 保留原格式</option>'}],
+      ['下載音樂',()=>this.downloads()],
       ['從檔案匯入',()=>downloads(true)]
     ])
+  },
+  downloads(){
+    downloads()
+    document.querySelector('#format').innerHTML='<option value="best">自動最佳 · 保留原格式</option>'
   },
   next:'',
   visual(on){
@@ -15,15 +19,17 @@ const LML = {
     this.send('visual',JSON.stringify({on:!!on}))
   },
   frame(){return this.next},
-  // The YouTube Music tab (MusicTab.swift). The page measures in device pixels, the app in points.
-  music(on,top){this.send('music',JSON.stringify({on,top:top/devicePixelRatio}))},
+  // The music sites (MusicTab.swift). The page measures in device pixels, the app in points.
+  site(on,top,id,url){this.send('site',JSON.stringify({on,top:top/devicePixelRatio,id,url}))},
+  siteHole(...box){
+    const [left,top,right,bottom]=box.map(n=>n/devicePixelRatio)
+    this.send('siteHole',JSON.stringify({left,top,right,bottom}))
+  },
   musicCover(on){this.send('musicCover',JSON.stringify({on}))},
   musicBack(){this.send('musicBack')},
   cover(name){return name?.startsWith('data:image/jpeg;base64,') ? name : null},
   update(library,version){
     receive(library,undefined,undefined,version)
-    const button=document.querySelector('#tools .get')
-    if(button)button.innerHTML=icon('download')+'下載'
     focusMotion(true)
   }
 }

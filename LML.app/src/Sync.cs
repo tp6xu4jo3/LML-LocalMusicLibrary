@@ -409,6 +409,10 @@ partial class Player
             var video=t.videos.FirstOrDefault(v=>v!=null && sources.ContainsKey(v));
             if(video!=null)t.hash=sources[video].hash;
         }
+        // A song fetched again from its own source is still that song, whatever site it is from.
+        var again = pc.tracks.Where(t=>t.videos!=null && t.hash!=null).GroupBy(t=>t.id).ToDictionary(g=>g.Key,g=>g.First());
+        foreach(var t in mobile.library.tracks.Where(t=>t.id!=null && t.videos!=null && again.ContainsKey(t.id)))
+            if(again[t.id].videos.Any(v=>v!=null && t.videos.Contains(v)))t.hash=again[t.id].hash;
         // Phone imports use a whole-file digest. Desktop imports can use a stream digest.
         var unmatched = mobile.library.tracks
                             .Where(t => t.hash != null && mobile.files.ContainsKey(t.id) &&
@@ -588,6 +592,9 @@ partial class Player
         await gate.WaitAsync();
         try
         {
+            if (m["mode"] == "transfer")
+                try { await Task.Run(() => Backup(false)); }
+                catch (Exception ex) { Post(new { notice = "曲庫備份失敗：" + ex.Message }); }
             await Task.Run(() =>
                            { using (var d = new Usb()) lock (dbLock) Exchange(d, m, Post); });
         }

@@ -47,7 +47,12 @@ class Boot
         using (var mutex = new System.Threading.Mutex(false, "Local\\LML_Desktop_01"))
         {
             if (!mutex.WaitOne(0))
+            {
+                // A second start of the same program does nothing; of the other version it says why.
+                if (System.Diagnostics.Process.GetProcessesByName(System.Diagnostics.Process.GetCurrentProcess().ProcessName).Length < 2)
+                    MessageBox.Show("另一個版本的 LML 正在執行，請先關閉。兩個版本共用同一份曲庫，不能同時開啟。", "LML");
                 return;
+            }
             Application.Run(new Player());
         }
     }
@@ -158,20 +163,21 @@ partial class Player : Form
         var screen = p == null ? null : Screen.AllScreens.FirstOrDefault(s => s.DeviceName == p.screen);
         if (screen != null)
             area = screen.WorkingArea;
-        int side = MiniSide(area);
-        int x = before.Left + (before.Width - side) / 2, y = before.Top + (before.Height - side) / 2;
+        var size = MiniSize(area);
+        int x = before.Left + (before.Width - size.Width) / 2, y = before.Top + (before.Height - size.Height) / 2;
         if (screen != null && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1)
         {
-            x = area.Left + (int)Math.Round(p.x * (area.Width - side));
-            y = area.Top + (int)Math.Round(p.y * (area.Height - side));
+            x = area.Left + (int)Math.Round(p.x * (area.Width - size.Width));
+            y = area.Top + (int)Math.Round(p.y * (area.Height - size.Height));
         }
-        return new Rectangle(Math.Max(area.Left, Math.Min(area.Right - side, x)),
-                             Math.Max(area.Top, Math.Min(area.Bottom - side, y)), side, side);
+        return new Rectangle(Math.Max(area.Left, Math.Min(area.Right - size.Width, x)),
+                             Math.Max(area.Top, Math.Min(area.Bottom - size.Height, y)), size.Width, size.Height);
     }
-    static int MiniSide(Rectangle area)
+    // A strip: the song, its bar, and the moving lines behind them.
+    static Size MiniSize(Rectangle area)
     {
-        return Math.Min(Math.Min(area.Width, area.Height),
-                        (int)Math.Round(Math.Sqrt(800 * 550 / 4d) * ScaleAt(area)));
+        int wide = Math.Min(area.Width, (int)Math.Round(Math.Sqrt(800 * 550 / 4d) * ScaleAt(area)));
+        return new Size(wide, (int)Math.Round(wide / 3d));
     }
     void RoundMini()
     {
@@ -185,7 +191,10 @@ partial class Player : Form
             path.AddArc(w - d, h - d, d, d, 0, 90);
             path.AddArc(0, h - d, d, d, 90, 90);
             path.CloseFigure();
+            var old = Region;
             Region = new Region(path);
+            if (old != null)
+                old.Dispose();
         }
     }
     void ToggleMini()
@@ -199,6 +208,9 @@ partial class Player : Form
                 WindowState = FormWindowState.Normal;
             savedBounds = Bounds;
             mini = true;
+            // The tab keeps playing out of sight, at the size it had.
+            if (music != null)
+                music.Visible = false;
             Padding = Padding.Empty;
             Bounds = MiniBounds(area, before);
             RoundMini();
@@ -215,6 +227,12 @@ partial class Player : Form
                                                                                            : Centered(area);
             if (wasMaximized)
                 WindowState = FormWindowState.Maximized;
+        }
+        if (!mini && musicOpen && music != null)
+        {
+            PlaceMusic();
+            music.Visible = true;
+            music.Focus();
         }
         Post(new { mini });
     }
@@ -256,7 +274,8 @@ partial class Player : Form
             {
                 var env = await CoreWebView2Environment.CreateAsync(
                     null, data + "/profile",
-                    new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required"));
+                    new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required")
+                    { AreBrowserExtensionsEnabled = false });
                 await view.EnsureCoreWebView2Async(env);
                 web = view.CoreWebView2;
                 web.Settings.AreDefaultContextMenusEnabled = false;
@@ -316,8 +335,7 @@ partial class Player : Form
                                         Math.Min(area.Height, (int)(550 * scale)));
             if (mini)
             {
-                int side = MiniSide(area);
-                limits.minTrack = limits.maxTrack = limits.maxSize = new Point(side, side);
+                limits.minTrack = limits.maxTrack = limits.maxSize = new Point(MiniSize(area));
             }
             Marshal.StructureToPtr(limits, m.LParam, false);
             m.Result = IntPtr.Zero;
@@ -327,9 +345,9 @@ partial class Player : Form
             var r = (DpiRect)Marshal.PtrToStructure(m.LParam, typeof(DpiRect));
             if (mini)
             {
-                int side = MiniSide(
+                var size = MiniSize(
                     Screen.FromRectangle(Rectangle.FromLTRB(r.left, r.top, r.right, r.bottom)).WorkingArea);
-                Bounds = new Rectangle(r.left, r.top, side, side);
+                Bounds = new Rectangle(new Point(r.left, r.top), size);
                 RoundMini();
             }
             else
@@ -404,7 +422,8 @@ partial class Player : Form
     }
     async Task HandleMsg(Dictionary<string, string> m)
     {
-        if (syncing && !new[] { "min", "max", "close", "drag", "decode", "music", "musicTop", "musicPause", "musicHoles" }.Contains(m["cmd"]))
+        if (syncing && !new[] { "min", "max", "close", "drag", "decode", "music", "musicTop", "musicPause", "musicHoles",
+                                "siteForget", "siteIcons", "stagePicture" }.Contains(m["cmd"]))
             return;
         switch (m["cmd"])
         {
@@ -457,8 +476,67 @@ partial class Player : Form
             ToggleMini();
             break;
         case "music":
-            await ShowMusic(String.Equals(m["on"], "true", StringComparison.OrdinalIgnoreCase), int.Parse(m["top"]));
+            await ShowMusic(String.Equals(m["on"], "true", StringComparison.OrdinalIgnoreCase), int.Parse(m["top"]),
+                            m.ContainsKey("id") ? m["id"] : "", m.ContainsKey("url") ? m["url"] : "");
             break;
+        case "siteForget":
+        {
+            MusicSite gone;
+            if (sites.TryGetValue(m["id"], out gone))
+                DropMusic(gone);
+            break;
+        }
+        case "siteIcons":
+            TellIcons(Json.Deserialize<string[]>(m["value"]));
+            if (m.ContainsKey("fetch"))
+                await FetchIcons(Json.Deserialize<string[]>(m["value"]));
+            break;
+        case "audioInfo":
+        {
+            string wanted = m["id"];
+            var info = await Task.Run(() => AudioInfo(wanted));
+            Post(new { audioInfo = wanted, info });
+            break;
+        }
+        case "stagePicture":
+            Post(new { stagePicture = StagePicture(m.ContainsKey("image") ? m["image"] : "") });
+            break;
+        case "refetch":
+            await Refetch(Json.Deserialize<string[]>(m["value"]));
+            break;
+        case "missingSongs":
+            Post(new { missingSongs = await Task.Run(() => MissingSongs()) });
+            break;
+        case "backups":
+            Post(await Task.Run(() => BackupPage(null)));
+            break;
+        case "backupNow":
+            await gate.WaitAsync();
+            try { await Task.Run(() => Backup(true)); }
+            finally { gate.Release(); }
+            Post(await Task.Run(() => BackupPage("已備份曲庫")));
+            break;
+        case "backupDelete":
+            await Task.Run(() => DeleteBackup(m["file"]));
+            Post(await Task.Run(() => BackupPage("已將備份移至資源回收筒")));
+            break;
+        case "backupLook":
+            Post(new { backupLook = m["file"], look = await Task.Run(() => LookAtBackup(m["file"])) });
+            break;
+        case "restore":
+        case "freshLibrary":
+        {
+            if (busy)
+                throw new Exception("請先等候下載完成");
+            string from = m["cmd"] == "restore" ? m["file"] : null;
+            busy = true;
+            await gate.WaitAsync();
+            try { await Task.Run(() => Restore(from)); }
+            finally { gate.Release(); busy = false; }
+            await RefreshLibrary();
+            Post(new { restored = true, gone = await Task.Run(() => MissingSongs().Length), notice = from == null ? "已建立新的曲庫" : "已還原曲庫" });
+            break;
+        }
         case "musicTop":
             musicTop = int.Parse(m["top"]);
             PlaceMusic();
@@ -473,8 +551,15 @@ partial class Player : Form
         case "scan":
             if (mini)
                 Post(new { mini });
+            if (await Task.Run(() => LibraryLost()))
+            {
+                // Nothing is written until the user has chosen: an empty catalogue must not replace this one.
+                Post(new { broken = true, backups = await Task.Run(() => Backups()) });
+                break;
+            }
             await RefreshLibrary();
             FillQualityLater();
+            BackupLater();
             break;
         case "save":
             // The page sends every playlist; a download may be adding to them right now.
@@ -689,13 +774,8 @@ partial class Player : Form
             busy = true;
             try
             {
-                if(MissingTools("yt-dlp","ffmpeg","ffprobe","deno").Length!=0){
-                    if(MessageBox.Show(this,"首次使用需從 GitHub 下載 yt-dlp、Deno、FFmpeg 元件（約 275 MB）。繼續？","LML",MessageBoxButtons.YesNo)!=DialogResult.Yes){
-                        Post(new {failure="已取消安裝元件"});return;
-                    }
-                    Post(new {status="正在下載與驗證元件…",added=0,skipped=0});
-                    await Task.Run(()=>InstallTools());
-                }
+                if (!await ReadyTools())
+                    return;
                 var results = new List<Result>();
                 var errors = new DownloadErrors(m["kind"] != "Singles");
                 string failure = null;
@@ -709,6 +789,7 @@ partial class Player : Form
                     errors.link = i + 1;
                     errors.links = links.Count;
                     errors.position = errors.total = 0;
+                    errors.Next();
                     int before = results.Count;
                     try
                     {
@@ -747,6 +828,20 @@ partial class Player : Form
             }
             break;
         }
+    }
+    // yt-dlp and its helpers, fetched the first time they are needed. False when the user says no.
+    async Task<bool> ReadyTools()
+    {
+        if (MissingTools("yt-dlp", "ffmpeg", "ffprobe", "deno").Length == 0)
+            return true;
+        if (MessageBox.Show(this, "首次使用需從 GitHub 下載 yt-dlp、Deno、FFmpeg 元件（約 275 MB）。繼續？", "LML", MessageBoxButtons.YesNo) != DialogResult.Yes)
+        {
+            Post(new { failure = "已取消安裝元件" });
+            return false;
+        }
+        Post(new { status = "正在下載與驗證元件…", added = 0, skipped = 0 });
+        await Task.Run(() => InstallTools());
+        return true;
     }
     static readonly object decodeLock = new object();
     static string Decode(string file)
@@ -828,6 +923,11 @@ partial class Player : Form
             total = max;
             return true;
         }
+        // What went wrong with one link says nothing about the next.
+        public void Next()
+        {
+            last = other = "";
+        }
         public DownloadErrors(bool multiple)
         {
             batch = multiple;
@@ -878,7 +978,7 @@ partial class Player : Form
             BeginInvoke((Action)(() => Post(update)));
     }
     void Download(string link, string fmt, string kind, string folder, string target, string albumArtist,
-                  List<Result> results, DownloadErrors errors)
+                  List<Result> results, DownloadErrors errors, string wanted = null)
     {
         Uri u;
         var missing = MissingTools("yt-dlp", "ffmpeg", "ffprobe", "deno");
@@ -891,15 +991,15 @@ partial class Player : Form
         if (!new[] { "Albums", "Playlists", "Singles" }.Contains(kind))
             throw new Exception("無效分類");
         Gate();
-        if (kind == "Singles" && ReuseSingle(u, results, albumArtist))
+        if (kind == "Singles" && wanted == null && ReuseSingle(u, results, albumArtist))
             return;
-        if (kind == "Singles")
+        if (kind == "Singles" && wanted == null)
             errors.position = errors.total = 1;
         string stage =
             Directory.CreateDirectory(Path.Combine(data, "incoming", Guid.NewGuid().ToString("N"))).FullName;
         string field = kind == "Albums" ? "playlist_title,album,title" : "playlist_title,title";
         string report = "after_move:LML:%(filepath)j\t%(" + field +
-                        ")j\t%(playlist_index)03d\t%(id)j\t%(title)j\t%(artist,uploader)j\t%(extractor_key)j\t%(acodec)j\t%(abr)s";
+                        ")j\t%(playlist_index)03d\t%(id)j\t%(title)j\t%(artist,uploader)j\t%(extractor_key)j\t%(acodec)j\t%(abr)s\t%(webpage_url)j";
         string args =
             "--ignore-config --no-overwrites --windows-filenames --newline --encoding utf-8 --no-warnings --js-runtimes " +
             Q("deno:" + tools + "\\deno.exe") + " --ffmpeg-location " + Q(tools) + " -P " + Q(stage) +
@@ -935,14 +1035,14 @@ partial class Player : Form
                         var parts = line.Substring(4).Split('\t');
                         try
                         {
-                            if (parts.Length != 9)
+                            if (parts.Length != 10)
                                 throw new Exception("無法辨識下載資訊");
                             var info =
                                 parts.Select((x, i) => i == 2 || i == 8 || x == "NA" ? x : Json.Deserialize<string>(x))
                                     .ToArray();
                             Gate();
                             Progress(errors, results.Count, "正在匯入音樂庫");
-                            var result = Import(stage, kind, folder, target, fmt, info, albumArtist);
+                            var result = Import(stage, kind, folder, target, fmt, info, albumArtist, wanted);
                             if (kind != "Singles")
                                 target = result.collection;
                             results.Add(result);

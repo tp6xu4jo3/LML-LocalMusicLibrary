@@ -1,8 +1,8 @@
 # 第三方授權（Third-party licenses）
 
-LML 自有部分的授權見 [LICENSE](LICENSE)。LML 的非商業限制只適用於 LML 自有部分；下列第三方元件、資料與音樂各依其本身的條款使用。授權全文放在 [licenses/](licenses/) 資料夾，安裝後也能在 App 的「關於 → 授權」查看。
+LML 自有部分的授權見 [LICENSE](LICENSE)。LML 的非商業限制只適用於 LML 自有部分；下列第三方元件、資料與音樂各依其本身的條款使用。授權全文放在 [licenses/](licenses/) 資料夾，安裝後也能在 App 的「設定 → 授權」查看。
 
-以下依 LML v2.1.4 的發佈檔實際內容整理。「內含」表示檔案隨安裝包或 App 一起散布；「執行時下載」表示 LML 在使用者裝置上直接從上游官方位置下載，未經 LML 重新散布。
+以下依 LML v2.1.5 的發佈檔實際內容整理。「內含」表示檔案隨安裝包或 App 一起散布；「執行時下載」表示 LML 在使用者裝置上直接從上游官方位置下載，未經 LML 重新散布。
 
 ## 依平台
 
@@ -29,7 +29,7 @@ LML 自有部分的授權見 [LICENSE](LICENSE)。LML 的非商業限制只適�
 | yt-dlp（zipimport 版） | 2026.12.12 | 執行時下載 | Unlicense；內含 Meriyah（ISC）、Astring（MIT） | [yt-dlp.txt](licenses/yt-dlp.txt) |
 | OpenCC 字形表 | — | 內含（轉換後） | Apache-2.0 | [OpenCC.txt](licenses/OpenCC.txt)、[Apache-2.0.txt](licenses/Apache-2.0.txt) |
 
-Android 以獨立程序（`ProcessBuilder`）啟動 Python 與 FFmpeg，LML 自有程式碼不與它們連結。
+Android 以獨立程序（`ProcessBuilder`）啟動 Python 與 FFmpeg，LML 自有程式碼不與它們連結。網站分頁使用手機內建的 Android System WebView，不隨 App 散布。
 
 ### iPhone（LML.ipa）
 
@@ -57,8 +57,10 @@ LML 未修改上述 GPL 元件，使用的是上游發佈的原樣檔案。對�
 
 ## 服務
 
-- **LRCLIB**（[lrclib.net](https://lrclib.net/)）：找歌詞時呼叫其 API，只送出歌名、藝人與長度。LML 不散布 LRCLIB 的程式；歌詞的著作權屬原權利人。
-- **YouTube Music**：三個平台的分頁直接顯示官方網站。連結下載功能使用 yt-dlp；YouTube 禁止未經授權的下載，請見 [TERMS.md](TERMS.md)。YouTube 與 YouTube Music 是 Google LLC 的商標，LML 與 Google 無隸屬或合作關係。
+- **LRCLIB**（[lrclib.net](https://lrclib.net/)）：找歌詞時呼叫其 API，只送出自己曲庫歌曲的歌名、藝人與長度。自動尋找可在設定關閉。LML 不散布 LRCLIB 的程式；歌詞的著作權屬原權利人。
+- **YouTube Music**：三個平台的分頁直接顯示官方網站。連結下載功能使用 yt-dlp；YouTube 禁止未經授權的下載，請見 [TERMS.md](TERMS.md)。YouTube 與 YouTube Music 是 Google LLC 的商標。
+- **Spotify**、**StreetVoice 街聲**：分頁直接顯示官方網站；Windows 預設兩者都有，Android 預設只有街聲。Spotify 是 Spotify AB 的商標，StreetVoice 街聲是其權利人的商標。
+- 分頁清單使用各網站提供的原圖示，不裁切、不改色。LML 與上述公司無隸屬或合作關係。
 
 ## 說明
 

@@ -143,7 +143,6 @@ function setPattern(key) {
   for (const ch of key) hash = Math.imul(hash ^ ch.codePointAt(0), 16777619) >>> 0
   const next = hash % palettes.length
   pattern = visualKey && pattern === next ? (next + 1 + ((hash >>> 8) % 5)) % palettes.length : next
-  levels.fill(0)
   visualKey = key
   twist = ((hash >>> 16) / 65536) * Math.PI
   document.body.style.setProperty('--glow', palettes[pattern][0])
@@ -160,7 +159,13 @@ let lastBeat = -Infinity
 // The unsmoothed analyser is independent of the 12 line envelopes.
 // Only a low-frequency attack can move the whole shape.
 const drum = { frame: -Infinity, start: 0, strike: -Infinity, baseline: 0, variation: 0, previous: 0 }
+// What is left of a beat when the music stops: it eases back instead of vanishing.
+const settle = { size: 0, at: -Infinity }
+const settling = (ms) => ms - settle.at < 320
 function resetDrums() {
+  const ms = performance.now()
+  settle.size = beatZoom(ms) - 1
+  settle.at = ms
   drum.frame = drum.strike = lastBeat = -Infinity
   drum.baseline = drum.variation = drum.previous = pulse = 0
 }
@@ -251,9 +256,10 @@ function spectrum(dt, ms) {
 }
 // Quick expansion and a smooth return without a second bounce.
 function beatZoom(ms) {
-  const age = ms - lastBeat
-  if (age < 0 || age > 450 || !pulse) return 1
-  return 1 + 0.137 * pulse * (1 - Math.exp(-age / 17)) * Math.exp(-age / 410) * (1 - (age / 450) ** 2)
+  const age = ms - lastBeat,
+    rest = settling(ms) ? settle.size * (1 - Math.max(0, ms - settle.at) / 320) ** 3 : 0
+  if (age < 0 || age > 450 || !pulse) return 1 + rest
+  return 1 + Math.max(rest, 0.137 * pulse * (1 - Math.exp(-age / 17)) * Math.exp(-age / 410) * (1 - (age / 450) ** 2))
 }
 function drawImmersion(g, w, h, compact, ms, frame) {
   g.save()
@@ -264,7 +270,7 @@ function drawImmersion(g, w, h, compact, ms, frame) {
   } else if (immersive) {
     g.translate(w / 2, h / 2)
     if (w > h) g.scale(Math.min(1.55, w / h), 1)
-  } else g.translate(w * (0.5 + 0.046 * (px - 0.5)), h * ((compact ? 0.38 : 0.48) + 0.04 * (py - 0.5)))
+  } else g.translate(w * (0.5 + 0.046 * (px - 0.5)), h * ((compact ? 0.5 : 0.48) + 0.04 * (py - 0.5)))
   const size = frame ? frame.size : compact ? w * 0.355 : immersive ? Math.min(w * 0.77, h * 0.46) : Math.min(w * 0.49, h * 0.85)
   const zoom = beatZoom(ms)
   g.scale(zoom, zoom)
@@ -622,33 +628,37 @@ const musicIcon =
   '<path d="M10 16V8.2l6-1.5v7.8" fill="none" stroke="#14161b" stroke-width="1.7" stroke-linejoin="round"/>' +
   '<ellipse cx="8.2" cy="16.1" rx="2.3" ry="1.9" fill="#14161b"/><ellipse cx="14.2" cy="14.6" rx="2.3" ry="1.9" fill="#14161b"/></svg>'
 // Shown in the tab's place until the site has something to show (body.musicReady).
-function placeMusicWait() {
+function placeMusicWait(name = 'YouTube Music') {
   let wait = $('#musicWait')
   if (!wait) {
     wait = document.createElement('div')
     wait.id = 'musicWait'
-    wait.innerHTML = '<div role="status"><span class="spinner"></span>正在進入 YouTube Music</div>'
+    wait.innerHTML = '<div role="status"><span class="spinner"></span><span class="siteName"></span></div>'
     document.body.append(wait)
     // Lay it out off screen first, so it slides in the first time too.
     wait.offsetWidth
   }
+  wait.querySelector('.siteName').textContent = '正在進入 ' + name
   wait.style.top = $('header').getBoundingClientRect().height + 'px'
 }
 function musicReady(on) {
   document.body.classList.toggle('musicReady', on)
 }
 
-function actionPopup(anchor, items) {
+// head: what to show above the actions.
+function actionPopup(anchor, items, head = '') {
   document.querySelector('.actionPopup')?.remove()
   const pop = document.createElement('section')
   pop.className = 'actionPopup'
-  pop.innerHTML = actionMenu(items.map(([name,run,danger],i)=>({name,run,danger,i})),
+  pop.innerHTML = head + actionMenu(items.map(([name,run,danger],i)=>({name,run,danger,i})),
     ({name,i},style)=>'<button class="'+style+'" data-index="'+i+'">'+esc(name)+'</button>')
-  const host = anchor.closest('dialog') || document.body
+  const host = (anchor.at ? anchor.from : anchor).closest('dialog') || document.body
   host.append(pop)
-  const rect = anchor.getBoundingClientRect()
-  const left = Math.max(8,Math.min(innerWidth-pop.offsetWidth-8,rect.right-pop.offsetWidth))
-  const top = rect.bottom+6+pop.offsetHeight < innerHeight ? rect.bottom+6 : rect.top-6-pop.offsetHeight
+  // From a button the menu hangs under it; from a right click (anchor.at) it opens at the pointer.
+  const rect = anchor.at ? null : anchor.getBoundingClientRect()
+  const left = Math.max(8,Math.min(innerWidth-pop.offsetWidth-8,rect ? rect.right-pop.offsetWidth : anchor.at.x))
+  const top = rect ? (rect.bottom+6+pop.offsetHeight < innerHeight ? rect.bottom+6 : rect.top-6-pop.offsetHeight)
+    : Math.min(anchor.at.y, innerHeight-pop.offsetHeight-8)
   pop.style.left = left+'px'
   pop.style.top = Math.max(8,top)+'px'
   const controller = new AbortController()
@@ -927,4 +937,127 @@ function editTrackTree(ids){
     modal.close()
     commitMetadata(source,next,{type:'tracks',id:ids[0],key:ids[0]})
   }
+}
+// ---- Shared by the settings and song mode of every platform.
+paths.gear = 'M10.37 5.19L10.5 2.52L13.5 2.52L13.63 5.19L15.66 6.03L17.64 4.23L19.77 6.36L17.97 8.34L18.81 10.37L21.48 10.5L21.48 13.5L18.81 13.63L17.97 15.66L19.77 17.64L17.64 19.77L15.66 17.97L13.63 18.81L13.5 21.48L10.5 21.48L10.37 18.81L8.34 17.97L6.36 19.77L4.23 17.64L6.03 15.66L5.19 13.63L2.52 13.5L2.52 10.5L5.19 10.37L6.03 8.34L4.23 6.36L6.36 4.23L8.34 6.03zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'
+const libraryTitle = () => (localStorage.libraryName ? localStorage.libraryName + '的音樂庫' : '我的音樂庫')
+// A brief sign on the cover that the click was heard.
+function flashCover() {
+  const art = stage.querySelector('.stageArt,.scene')
+  if (!art) return
+  art.querySelector('.coverFlash')?.remove()
+  const sign = document.createElement('span')
+  sign.className = 'coverFlash'
+  sign.innerHTML = icon(playPaused() ? 'play' : 'pause')
+  sign.onanimationend = () => sign.remove()
+  art.append(sign)
+}
+// ---- The list of music sites.
+function siteSettings() {
+  dialog(
+    '網站清單',
+    '<section class="siteSettings"><small class="hint">長按可拖曳排序，第一個為預設。點一下可編輯。</small><div class="siteOrder">' +
+      siteList
+        .map((s) => '<div class="row" data-edit="' + esc(s.id) + '" role="button" tabindex="0" aria-label="編輯 ' + esc(s.name) + '"><span class="siteBadge">' + siteMark(s) + '</span><div class="cut"><b>' + esc(s.name) + '</b><small>' + esc(hostOf(s)) + '</small></div>' +
+          '<button class="round dots" data-drop="' + esc(s.id) + '" title="移除" aria-label="移除 ' + esc(s.name) + '"' + (siteList.length < 2 ? ' disabled' : '') + '>' + icon('x') + '</button></div>')
+        .join('') + '</div>' +
+      '<div class="editorActions"><button class="localImage reset">恢復預設</button><button class="pill add">新增網站</button></div></section>',
+    'settings',
+  )
+  wantIcons(true)
+  const root = modal.querySelector('.siteSettings'),
+    list = root.querySelector('.siteOrder')
+  sortableList(list, modal, (from, to) => {
+    const next = siteList.slice()
+    next.splice(to, 0, ...next.splice(from, 1))
+    saveSites(next)
+    siteSettings()
+  })
+  list.onclick = (e) => {
+    const button = e.target.closest('.dots'),
+      id = button?.dataset.drop
+    if (!button) {
+      const row = e.target.closest('[data-edit]')
+      return row && siteForm(siteById(row.dataset.edit))
+    }
+    if (button.disabled || siteList.length < 2) return
+    saveSites(siteList.filter((s) => s.id !== id))
+    siteSettings()
+  }
+  list.onkeydown = (e) => {
+    if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.dataset.edit) return
+    e.preventDefault()
+    siteForm(siteById(e.target.dataset.edit))
+  }
+  root.querySelector('.add').onclick = () => siteForm()
+  root.querySelector('.reset').onclick = () => {
+    // Sites added by hand stay, after the three that LML comes with.
+    saveSites([...structuredClone(defaultSites), ...siteList.filter((s) => !defaultSites.some((d) => d.id === s.id))])
+    siteSettings()
+  }
+}
+// Adds a site, or changes the one given.
+function siteForm(old) {
+  dialog(
+    old ? '編輯網站' : '新增網站',
+    '<section class="siteSettings"><form class="siteForm"><label>名稱<input name="name" maxlength="24" autocomplete="off"></label><label>網址<input name="url" maxlength="300" placeholder="https://" autocomplete="off" spellcheck="false"></label>' +
+      '<p role="alert"></p>' +
+      '<div class="editorActions"><button type="button" class="localImage cancel">取消</button><button class="pill">' + (old ? '儲存' : '加入') + '</button></div></form></section>',
+    'sites',
+  )
+  const form = modal.querySelector('.siteForm')
+  if (old) for (const n of ['name', 'url']) form.elements[n].value = old[n] || ''
+  // On a phone the keyboard would cover the form at once.
+  if (typeof LML === 'undefined') form.elements.name.focus()
+  form.querySelector('.cancel').onclick = siteSettings
+  form.onsubmit = (e) => {
+    e.preventDefault()
+    const alert = form.querySelector('[role=alert]'),
+      value = (n) => form.elements[n].value.trim()
+    const link = (text) => {
+      try {
+        const u = new URL(/^[a-z]+:/i.test(text) ? text : 'https://' + text)
+        return u.protocol === 'https:' && u.host.includes('.') ? u.href : ''
+      } catch {
+        return ''
+      }
+    }
+    const url = link(value('url'))
+    if (!value('name')) return (alert.textContent = '請填寫名稱')
+    if (!url) return (alert.textContent = '請填寫 https:// 開頭的網址')
+    const next = { ...old, id: old?.id || crypto.randomUUID(), name: value('name'), url }
+    saveSites(old ? siteList.map((s) => (s.id === old.id ? next : s)) : [...siteList, next])
+    nameMusicButton()
+    siteSettings()
+  }
+}
+// ---- What a song's file is made of.
+function audioInfoIn(id, d) {
+  const box = modal.open && modal.querySelector('.audioInfo')
+  if (!box || box.dataset.id !== id) return
+  const s = d.probe?.streams?.[0] || {},
+    f = d.probe?.format || {}
+  const kbps = +(s.bit_rate || f.bit_rate || 0) / 1000,
+    lossless = /^(flac|alac|pcm_|ape|wavpack|tta)/.test(s.codec_name || ''),
+    bits = +s.bits_per_raw_sample || (/^pcm_/.test(s.codec_name || '') && +s.bits_per_sample) || (lossless && /^s16/.test(s.sample_fmt || '') ? 16 : 0),
+    source = /^(lossless|lossy)\/(\d+)$/.exec(d.quality || '')
+  const channels = { 1: '單聲道', 2: '立體聲' }[s.channels] || (s.channels ? s.channels + ' 聲道' : '')
+  const quality = !source ? '' : source[1] === 'lossless' ? '無損 · ' + source[2] / 1000 + ' kHz' : '有損 · 約 ' + source[2] + ' kbps'
+  // A lossless file made from a lossy one keeps the quality of where it came from.
+  const converted = source && source[1] === 'lossy' && lossless
+  const rows = [
+    [converted ? '來源音質' : '音質', quality && qualityBadge(d.quality) + ' ' + quality],
+    [converted && '目前檔案', converted && '無損格式，但音質仍以來源為準'],
+    ['檔案格式', esc(d.ext) + (f.format_long_name ? '（' + esc(f.format_long_name) + '）' : '')],
+    ['音訊編碼', esc((s.codec_name || '').toUpperCase()) + (s.profile && s.profile !== 'unknown' ? ' ' + esc(s.profile) : '')],
+    ['位元率', kbps ? Math.round(kbps) + ' kbps' : ''],
+    ['取樣率', s.sample_rate ? s.sample_rate / 1000 + ' kHz' : ''],
+    ['位元深度', bits ? bits + ' bit' : ''],
+    ['聲道', channels],
+    ['時長', time(+f.duration || d.seconds)],
+    ['檔案大小', d.size ? (d.size / 1048576).toFixed(1) + ' MB' : '找不到檔案'],
+  ]
+  box.lastElementChild.innerHTML =
+    '<table>' + rows.filter(([name, value]) => name && value).map(([name, value]) => '<tr><th>' + name + '</th><td>' + value + '</td></tr>').join('') + '</table>' +
+    (d.probe ? '' : '<p>' + (typeof LML === 'undefined' ? '缺少 ffprobe' : '無法讀取這個檔案') + '，只能顯示曲庫已有的資料。</p>')
 }

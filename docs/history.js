@@ -2,6 +2,20 @@
 // Desktop release notes, newest first. Android has a separate installation code.
 const releases = [
   [
+    '2.1.5',
+    '12-23',
+    '設定、等化器與多個音樂網站',
+    [
+      '頂列新增「設定」：曲庫名稱、歌曲模式外觀、等化器、分頁網站、備份與還原、使用導覽、版本、授權與使用條款。手機版沒有等化器；備份與還原在電腦與 Android。',
+      '分頁不限 YouTube Music，也能開啟 Spotify、街聲，或自己加入網站並排序。分頁顯示各網站的官方網頁；歌曲模式與播放列只播放自己的曲庫。滑鼠移到分頁按鈕上會列出所有網站；手機從按鈕往下滑會列出網站，再點一下選擇。手機預設只有 YouTube Music 與街聲；Spotify 需自己加入，Android 版不能在分頁內登入。',
+      '電腦版的等化器可為整台電腦、單張專輯或單首歌曲各存多組設定，調整時立即試聽。',
+      '電腦與 Android 的曲庫每天自動備份，保留最近 3 份，也能手動備份並一直保留，可隨時還原；音檔不在的歌可以重新下載。歌曲選單新增「音訊詳細資訊」，播放列的曲名旁顯示音質。',
+      '點歌曲直接進入歌曲模式，點專輯圖可暫停與播放；在歌曲、專輯、藝人與播放清單上按右鍵等於按「⋯」。暫停時線條平順歸位。',
+      '播放沒有歌詞的歌曲時自動尋找並存檔，可在設定關閉。',
+      '手機的搜尋改成整頁，輸入時立即列出結果。',
+    ],
+  ],
+  [
     '2.1.4',
     '12-22',
     'YouTube Music 分頁與音量旋鈕',
@@ -329,53 +343,40 @@ function aboutLicences(platform) {
     aboutLink('THIRD_PARTY_LICENSES.md', repoUrl + '/blob/main/THIRD_PARTY_LICENSES.md') + '</p></div>'
   )
 }
+// A line of the terms, with its links to the web.
+function aboutText(s) {
+  return esc(s).replace(/\[([^\]]+)\]\((https:[^)]+)\)/g, '<button type="button" class="textLink" data-url="$2">$1</button>')
+}
 // TERMS.md: a title, "## " headings and plain paragraphs, one block per blank line.
 function aboutTerms() {
   const blocks = licenseData.terms.split(/\r?\n\s*\n/).slice(1)
   return (
     '<div class="terms">' +
-    blocks.map((b) => (b.startsWith('## ') ? '<h3>' + esc(b.slice(3).trim()) + '</h3>' : '<p>' + esc(b.trim()) + '</p>')).join('') +
+    blocks.map((b) => (b.startsWith('## ') ? '<h3>' + esc(b.slice(3).trim()) + '</h3>' : '<p>' + aboutText(b.trim()) + '</p>')).join('') +
     '</div>'
   )
 }
-function aboutBody() {
-  return (
-    '<div class="about"><div class="aboutTabs" role="tablist">' +
-    '<button type="button" role="tab" data-tab="version" aria-selected="true">版本</button>' +
-    '<button type="button" role="tab" data-tab="licences" aria-selected="false">授權</button>' +
-    '<button type="button" role="tab" data-tab="terms" aria-selected="false">使用條款</button>' +
-    '</div><div class="aboutPane" role="tabpanel"></div></div>'
-  )
-}
 // open(url) hands a link to the platform, which opens it in the browser.
-function wireAbout(root, version, open, first = 'version') {
-  const pane = root.querySelector('.aboutPane'),
-    tabs = [...root.querySelectorAll('.aboutTabs [data-tab]')]
-  const showTab = (tab) => {
-    tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === tab)))
-    pane.innerHTML = 
-      tab === 'version' ? aboutVersion(version) : tab === 'terms' ? aboutTerms() : aboutLicences(aboutPlatform())
-    // Full texts are long, so each one is filled in only when its entry is opened.
-    pane.querySelectorAll('details.licence').forEach((d) =>
-      d.addEventListener('toggle', () => {
-        const pre = d.querySelector('pre')
-        if (d.open && pre && !pre.textContent)
-          pre.textContent = d.dataset.files.split('|').map((f) => licenseData.texts[f] || '').join('\n\n' + '─'.repeat(24) + '\n\n')
-      }),
-    )
-  }
-  tabs.forEach((t) => (t.onclick = () => showTab(t.dataset.tab)))
+function wireAbout(root, version, open, page) {
+  const pane = root.querySelector('.aboutPane')
+  pane.innerHTML = page === 'version' ? aboutVersion(version) : page === 'terms' ? aboutTerms() : aboutLicences(aboutPlatform())
+  // Full texts are long, so each one is filled in only when its entry is opened.
+  pane.querySelectorAll('details.licence').forEach((d) =>
+    d.addEventListener('toggle', () => {
+      const pre = d.querySelector('pre')
+      if (d.open && pre && !pre.textContent)
+        pre.textContent = d.dataset.files.split('|').map((f) => licenseData.texts[f] || '').join('\n\n' + '─'.repeat(24) + '\n\n')
+    }),
+  )
   pane.addEventListener('click', (e) => {
     const link = e.target.closest('[data-url]')
     if (link) open(link.dataset.url)
   })
-  showTab(first)
 }
-// Desktop: the hover button beside the logo.
-function showHistory(tab) {
-  // Prevent the dialog from restoring focus to the hover-only trigger.
-  $('.aboutButton').blur()
-  dialog('關於 LML', aboutBody())
-  wireAbout(modal, 'v' + releases[0][0], (url) => send('openLink', { url }), tab)
+// Each is a settings page of its own, and the download window links to the terms.
+const aboutPages = { version: '版本', licences: '授權', terms: '使用條款' }
+function showHistory(page = 'version', back = 'settings') {
+  dialog(aboutPages[page], '<div class="about"><div class="aboutPane"></div></div>', back)
+  wireAbout(modal, (typeof LML !== 'undefined' && appVersion) || 'v' + releases[0][0], (url) => send('openLink', { url }), page)
   modal.scrollTop = 0
 }

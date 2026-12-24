@@ -350,6 +350,12 @@ final class Imports {
       while ((n = in.read(block)) != -1) digest.update(block, 0, n);
     }
     String hash = hex(digest.digest());
+    String link = meta.optString("webpage_url", "");
+    if (!link.startsWith("https://") || link.contains("\"")) link = "";
+    if (request.has("again")) {
+      again(request.getString("again"), meta, audio, hash, video, link);
+      return;
+    }
     JSONObject song = null;
     JSONArray songs = lib.db.getJSONArray("tracks");
     for (int k = 0; k < songs.length(); k++) {
@@ -379,6 +385,7 @@ final class Imports {
         .put("seconds", meta.optDouble("duration", 0))
         .put("quality", quality)
         .put("videos", new JSONArray().put(video));
+      if (!link.isEmpty()) song.put("link", link);
       lib.addTrack(song, path);
     } else if (!artist.isEmpty() && kind.equals("Singles")) song.put("artist", artist);
     String id = song.getString("id");
@@ -407,6 +414,24 @@ final class Imports {
     }
     request.put("target", selected.getString("id"));
     append(selected.getJSONArray(album ? "entries" : "trackIds"), id, album);
+  }
+
+  // A song of the library whose file is gone gets this one and keeps all else.
+  private void again(String id, JSONObject meta, File audio, String hash, String video, String link) throws Exception {
+    JSONObject song = lib.live(id);
+    if (song == null) throw new IOException("這首歌已不在曲庫");
+    String ext = audio.getName().substring(audio.getName().lastIndexOf('.') + 1);
+    if (!ext.matches("opus|webm|m4a|flac|mp3|wav|ogg|aac")) throw new IOException("音訊格式無法匯入");
+    String file = hash + "." + ext, path = "Audio/" + file;
+    store(audio, path, hash, file);
+    song.put("file", file).put("hash", hash).put("sourceHash", hash)
+      .put("quality", quality(audio, meta.optString("acodec", ""), meta.optDouble("abr", 0)));
+    if (meta.optDouble("duration", 0) > 0) song.put("seconds", meta.optDouble("duration"));
+    JSONArray videos = song.optJSONArray("videos");
+    if (videos == null) song.put("videos", videos = new JSONArray());
+    append(videos, video, false);
+    if (song.optString("link").isEmpty() && !link.isEmpty()) song.put("link", link);
+    lib.root.getJSONObject("files").put(id, path);
   }
 
   static boolean lossless(String codec) {
@@ -451,6 +476,57 @@ final class Imports {
     } finally {
       ex.release();
     }
+  }
+
+  // The audio stream and the file in ffprobe's words. Null when the phone cannot read it.
+  static JSONObject probe(FileDescriptor fd) throws Exception {
+    JSONObject stream = null, whole = new JSONObject();
+    android.media.MediaExtractor ex = new android.media.MediaExtractor();
+    try {
+      ex.setDataSource(fd);
+      for (int i = 0; i < ex.getTrackCount() && stream == null; i++) {
+        android.media.MediaFormat f = ex.getTrackFormat(i);
+        String mime = String.valueOf(f.getString(android.media.MediaFormat.KEY_MIME));
+        if (!mime.startsWith("audio/")) continue;
+        stream = new JSONObject();
+        String name = mime.substring(6);
+        if (name.equals("mp4a-latm")) name = "aac";
+        else if (name.equals("mpeg")) name = "mp3";
+        else if (name.equals("raw")) {
+          int kind = f.containsKey(android.media.MediaFormat.KEY_PCM_ENCODING) ? f.getInteger(android.media.MediaFormat.KEY_PCM_ENCODING) : 2;
+          name = kind == 4 ? "pcm_f32le" : kind == 21 ? "pcm_s24le" : kind == 22 ? "pcm_s32le" : "pcm_s16le";
+        }
+        stream.put("codec_name", name);
+        if (f.containsKey(android.media.MediaFormat.KEY_SAMPLE_RATE)) stream.put("sample_rate", f.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE));
+        if (f.containsKey(android.media.MediaFormat.KEY_CHANNEL_COUNT)) stream.put("channels", f.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT));
+        if (f.containsKey(android.media.MediaFormat.KEY_BIT_RATE)) stream.put("bit_rate", f.getInteger(android.media.MediaFormat.KEY_BIT_RATE));
+        if (name.equals("aac") && f.containsKey(android.media.MediaFormat.KEY_AAC_PROFILE)) {
+          int profile = f.getInteger(android.media.MediaFormat.KEY_AAC_PROFILE);
+          if (profile == 2) stream.put("profile", "LC");
+          else if (profile == 5) stream.put("profile", "HE-AAC");
+          else if (profile == 29) stream.put("profile", "HE-AACv2");
+        }
+        if (f.containsKey(android.media.MediaFormat.KEY_DURATION)) whole.put("duration", f.getLong(android.media.MediaFormat.KEY_DURATION) / 1e6);
+      }
+    } finally {
+      ex.release();
+    }
+    if (stream == null) return null;
+    android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+    try {
+      r.setDataSource(fd);
+      String rate = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE);
+      if (rate != null) whole.put("bit_rate", rate);
+      if (android.os.Build.VERSION.SDK_INT >= 31) {
+        String bits = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITS_PER_SAMPLE);
+        if (bits != null && lossless(stream.getString("codec_name"))) stream.put("bits_per_raw_sample", bits);
+      }
+    } catch (RuntimeException ignored) {
+      // The stream's own values are enough.
+    } finally {
+      r.release();
+    }
+    return new JSONObject().put("streams", new JSONArray().put(stream)).put("format", whole);
   }
 
   void append(JSONArray items, String id, boolean album) throws Exception {

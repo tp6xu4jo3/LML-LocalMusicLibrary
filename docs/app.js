@@ -19,11 +19,13 @@ function animate(ms) {
   if (document.hidden) return
   // Sample short attacks even on frames skipped by the canvas render limit.
   if (analyser && !audio.paused && !audio.seeking && audio.readyState >= 2) detectDrums(ms)
-  if (ms - lastFrame < (audio.paused ? 42 : 22)) return
+  // Full pace until the lines have come to rest after the music stops.
+  if (ms - lastFrame < (audio.paused && ms - settle.at > 420 ? 42 : 22)) return
   const compact = !mini.hidden,
     hero = !compact && stage.hidden
   const canvas = compact ? $('#mini canvas') : hero ? $('.hero canvas') : $('#stage canvas')
   if (!canvas || !canvas.clientWidth) return
+  if (!compact && !hero && stageStill) return stillStage(canvas)
   const dt = Math.min(80, ms - lastFrame)
   lastFrame = ms
   spectrum(dt, ms)
@@ -42,6 +44,21 @@ function animate(ms) {
   g.clearRect(0, 0, w, h)
   if (!hero) return drawImmersion(g, w, h, compact, ms)
   drawLibraryWave(g, w, h, dt, ms)
+}
+// Song mode with the moving lines off: one still drawing, or nothing over a picture of one's own.
+function stillStage(canvas) {
+  const d = Math.min(devicePixelRatio, 1.6),
+    w = canvas.clientWidth,
+    h = canvas.clientHeight,
+    key = [w, h, d, pattern, twist, stage.classList.contains('pictured')].join()
+  if (canvas.dataset.still === key) return
+  canvas.dataset.still = key
+  canvas.width = w * d
+  canvas.height = h * d
+  if (stage.classList.contains('pictured')) return
+  const g = canvas.getContext('2d')
+  g.setTransform(d, 0, 0, d, (w / 2) * d, h * 0.48 * d)
+  lightOrbits(g, pattern, 0, twist, new Float32Array(levels.length), Math.min(w * 0.49, h * 0.85), 264)
 }
 // A continuous colour loop shared by both open ribbons. Silver is a fine highlight.
 // Draw only the draggable thumb. Keep native wheel, touch and keyboard scrolling.

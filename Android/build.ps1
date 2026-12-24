@@ -36,9 +36,11 @@ try {
        if($names -notcontains $need){throw "APK missing $need"}
       }
      }finally{$apk.Dispose()}
+     # LML.apk is what the desktop's USB update sends to phones; the other one is for the release.
+     $about=([xml](Get-Content AndroidManifest.xml -Raw)).manifest
      Copy-Item "$dir/LML.apk" LML.apk -Force
-     $code=([xml](Get-Content AndroidManifest.xml -Raw)).manifest.versionCode
-     @{code=[int]$code} | ConvertTo-Json | Set-Content version.json
+     Copy-Item "$dir/LML.apk" "build/LML-$($about.versionName.TrimStart('v')).apk" -Force
+     @{code=[int]$about.versionCode} | ConvertTo-Json | Set-Content version.json
 } finally {
     Remove-Item Env:LML_PASS -ErrorAction SilentlyContinue
     Pop-Location

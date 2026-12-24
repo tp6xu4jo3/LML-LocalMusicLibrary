@@ -1,4 +1,5 @@
 'use strict'
+const shownSong = () => current
 const mini = $('#mini'),
   miniSeek = $('#miniSeek')
 let miniPress = null
@@ -35,24 +36,42 @@ mini.onclick = (e) => {
   if (!e.target.closest('button,input,.miniBar') && (miniPress || e.detail === 0)) switchMini()
   miniPress = null
 }
+function showMini() {
+  const s = shownSong(),
+    art = $('.miniInfo img')
+  art.hidden = !s
+  if (s) art.src = songArt(s)
+  $('#mini h2').textContent = s ? s.title : 'LML'
+  $('.miniQuality').innerHTML = s ? qualityBadge(s.quality) : ''
+  $('#mini small').textContent = s ? s.artist || '未指定藝人' : ''
+}
 function now() {
-  const s = current
-  if (!s) return
+  if (!current) return
+  localStorage.last = current.file
+  paintNow()
+  $$('.row').forEach((r) => r.classList.toggle('active', r.dataset.file === current.file))
+}
+// The song in the player bar, song mode and mini window.
+function paintNow() {
+  const s = shownSong()
+  showMini()
+  if (!s) {
+    $('#now').innerHTML = ''
+    $('#total').textContent = '0:00'
+    stage.replaceChildren()
+    return
+  }
   setPattern(s.file)
-  const art = $('.miniInfo img')
-  art.src = songArt(s)
-  art.hidden = false
-  $('#mini h2').textContent = s.title
-  $('#mini small').textContent = s.artist || '未指定藝人'
-  localStorage.last = s.file
   $('#now').innerHTML =
-    '<img src="' +
-    songArt(s) +
-    '"><span class="cut"><b>' +
+    '<span class="nowArt"><img src="' +
+    esc(songArt(s)) +
+    '"></span><span class="cut"><span class="titleLine"><b>' +
     esc(s.title) +
-    '</b><small>' +
+    '</b>' +
+    qualityBadge(s.quality) +
+    '</span><small>' +
     artistLink(s.artist) +
-    (s.album.id ? ' · <span class="artistLink" data-a="album" data-v="' +
+    (s.album?.id ? ' · <span class="artistLink" data-a="album" data-v="' +
       albums.findIndex(a=>a.id===s.album.id) + '">' + esc(s.album.title) + '</span>' : '') +
     '</small></span>'
   $('#total').textContent = time(s.seconds)
@@ -61,9 +80,9 @@ function now() {
     '<canvas class="wave"></canvas>' +
     btn('songMore', 'more', '歌曲選項', 'round stageMore',s.id) +
     btn('stage', 'x', '返回', 'round') +
-    '<div class="stageArt"><img src="' + songArt(s) + '"></div>'
-  $$('.row').forEach((r) => r.classList.toggle('active', r.dataset.file === s.file))
+    '<div class="stageArt"><img draggable="false" data-a="coverToggle" src="' + esc(songArt(s)) + '"></div>'
 }
+const playPaused = () => audio.paused
 function setup() {
   if (!ctx) {
     ctx = new AudioContext()
@@ -73,12 +92,12 @@ function setup() {
     fft = new Uint8Array(analyser.frequencyBinCount)
     const source = ctx.createMediaElementSource(audio)
     source.connect(analyser)
+    Eq.wire(source)
     drum.sensor = ctx.createAnalyser()
     drum.sensor.fftSize = analyser.fftSize
     drum.sensor.smoothingTimeConstant = 0
     drum.bins = new Float32Array(drum.sensor.frequencyBinCount)
     source.connect(drum.sensor)
-    analyser.connect(ctx.destination)
   }
   ctx.resume()
 }
@@ -88,6 +107,8 @@ async function play(load = true) {
   if (load || !audio.src) {
     audio.src = src(current.source)
     now()
+    Eq.apply()
+    wantLyrics(current)
   }
   try {
     await audio.play()
@@ -95,8 +116,10 @@ async function play(load = true) {
     if (e.name !== 'AbortError') send('decode', { file: current.source })
   }
 }
-function start(arr, i = 0, random = false) {
+// album: the one these songs were started from, whose equalizer then applies.
+function start(arr, i = 0, random = false, album = null) {
   if (!arr.length) return toast('請先加入歌曲')
+  startedAlbum = album?.id || ''
   base = arr.slice()
   shuffled = random
   queue = random ? shuffledCopy(base) : base.slice()
@@ -105,6 +128,7 @@ function start(arr, i = 0, random = false) {
   sync()
   play()
 }
+let startedAlbum = ''
 function step(d, auto = false) {
   if (!queue.length) return
   if (auto && repeat === 2) {
@@ -159,28 +183,32 @@ function showQueue(keepScroll = false) {
   if (keepScroll) modal.scrollTop = top
   else list.querySelector('.active')?.scrollIntoView({ block: 'center' })
 }
+function syncToggle(button, paused) {
+  button.innerHTML = icon(paused ? 'play' : 'pause')
+  button.setAttribute('aria-label', paused ? '播放' : '暫停')
+}
 function sync() {
-  for (const button of $$('[data-a="toggle"]')) {
-    button.innerHTML = icon(audio.paused ? 'play' : 'pause')
-    button.setAttribute('aria-label', audio.paused ? '播放' : '暫停')
-  }
+  for (const button of $$('[data-a="toggle"]')) syncToggle(button, playPaused())
   $('[data-a="shuffle"]').classList.toggle('active', shuffled)
   const r = $('[data-a="repeat"]')
   r.classList.toggle('active', repeat > 0)
-  r.classList.toggle('one', repeat === 2)
-  r.innerHTML = icon('repeat')
+  if (r.classList.toggle('one', repeat === 2) !== (r.dataset.one === 'true') || !r.firstChild) r.innerHTML = icon('repeat')
+  r.dataset.one = repeat === 2
   r.title = ['播放完畢後停止', '清單循環', '單曲循環'][repeat]
 }
 audio.onplay = audio.onpause = sync
 audio.onended = () => step(1, true)
 function paintRange(r) {
   r.style.setProperty('--pct', r.value * 100 + '%')
+  r.style.setProperty('--at', r.value)
 }
 function syncProgress() {
-  $('#elapsed').textContent = time(audio.currentTime)
-  const ratio = audio.currentTime / audio.duration || 0
+  paintProgress(audio.currentTime, audio.duration)
+}
+function paintProgress(at, length) {
+  $('#elapsed').textContent = time(at)
   for (const r of [seek, miniSeek]) {
-    r.value = ratio
+    r.value = at / length || 0
     paintRange(r)
   }
 }
@@ -195,6 +223,9 @@ vol.oninput = miniVolume.oninput = function () {
   const value = this.value
   localStorage.volume = value
   audio.volume = +value
+  paintVolume(value)
+}
+function paintVolume(value) {
   for (const slider of [vol, miniVolume]) {
     slider.value = value
     slider.title = Math.round(value * 100) + '%'

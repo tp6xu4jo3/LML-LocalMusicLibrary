@@ -46,8 +46,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         pane.addSubview(view)
         pane.translatesAutoresizingMaskIntoConstraints = false
         view.translatesAutoresizingMaskIntoConstraints = false
-        music = MusicTab(pane: pane, page: view, message: { [weak self] in self?.call("toast",[$0]) },
-                         playing: { [weak self] in self?.player?.isPlaying == true },
+        music = MusicTab(pane: pane, page: view, playing: { [weak self] in self?.player?.isPlaying == true },
                          started: { [weak self] in
             // The site took over: LML must not start again when it stops.
             self?.resumeAfter = false
@@ -84,7 +83,11 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
             guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
             self?.setPlaying(false)
+            self?.music.quiet()
         }
+        // The music sites stop when LML is left or the screen is locked. LML's own songs play on.
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.music.visible(false) }
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in self?.music.visible(true) }
         return true
     }
     private func interruption(_ note: Notification) {
@@ -125,7 +128,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         ready = false
-        music.drop()
+        music.dropAll()
         webView.reload()
     }
     private let appVersion = "v" + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
@@ -388,6 +391,22 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
             DispatchQueue.main.async {self?.call("lrclibDone",[request,status,body])}
         }.resume()
     }
+    // What a song's file is made of, for the page's "音訊詳細資訊"; read off the main thread.
+    private func audioInfo(_ id:String) {
+        guard let song=tracks.first(where:{$0["id"] as? String == id}) else {return}
+        let url=root.appendingPathComponent(song["file"] as? String ?? id)
+        let seconds=song["seconds"] as? Double ?? 0, quality=song["quality"] as? String ?? ""
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            var info:Record=["ext":"","seconds":seconds,"quality":quality]
+            if let size=(try? FileManager.default.attributesOfItem(atPath:url.path))?[.size] as? NSNumber {info["size"]=size}
+            if let (ext,probe)=Downloads.probe(url) {
+                info["ext"]=ext
+                info["probe"]=probe
+            }
+            let found=info
+            DispatchQueue.main.async {self?.call("audioInfoIn",[id,found])}
+        }
+    }
     private static func sha256(_ url:URL) throws -> String {
         let handle=try FileHandle(forReadingFrom:url)
         defer {try? handle.close()}
@@ -449,8 +468,14 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
                 start(id)
                 if let ms=m["offset"] as? Double {seek(ms/1000)}
                 if m["paused"] as? Bool == true {setPlaying(false)}
-            // The YouTube Music tab.
-            case "music":music.show(m["on"] as? Bool ?? false,CGFloat(m["top"] as? Double ?? 0))
+            // The music sites.
+            case "site":
+                if m["on"] as? Bool == true {music.show(id,m["url"] as? String ?? "",CGFloat(m["top"] as? Double ?? 0))} else {music.hide()}
+            case "siteHole":
+                let edge=["left","top","right","bottom"].map{CGFloat(m[$0] as? Double ?? 0)}
+                music.keep(edge[0],edge[1],edge[2],edge[3])
+            case "siteForget":music.forget(id)
+            case "siteIcons":music.icons(m["hosts"] as? [String] ?? [],m["fetch"] as? Bool ?? false)
             case "musicCover":music.cover(m["on"] as? Bool ?? false)
             case "musicBack":music.back()
             case "visual":
@@ -460,6 +485,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
             case "jump":start(id)
             case "playNext":playNext(id)
             case "lrclib":lrclib(m)
+            case "audioInfo":audioInfo(id)
             case "openLink":
                 // About page links: only https pages on the hosts it shows, opened in Safari.
                 if let text=m["url"] as? String, let url=URL(string:text), url.scheme=="https",

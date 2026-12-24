@@ -112,9 +112,9 @@ public class Home extends Activity {
     super.onCreate(state);
     prefs = getSharedPreferences("local", 0);
     web = new WebView(this) {
-      // In the YouTube Music tab, touches outside LML's own parts fall to the site below.
+      // In a music site's tab, touches outside LML's own parts fall to the site below.
       public boolean onTouchEvent(MotionEvent e) {
-        if (e.getActionMasked() == MotionEvent.ACTION_DOWN && music.takesTouch(e.getY())) return false;
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN && music.takesTouch(e.getX(), e.getY())) return false;
         return super.onTouchEvent(e);
       }
     };
@@ -161,7 +161,7 @@ public class Home extends Activity {
             if (
               u.toString().startsWith(BASE) &&
               path.matches(
-                "/(mark[.]png|index[.]html|desktop[.]css|mobile[.]css|variants[.]js|shared[.]js|download[.]js|lyrics[.]js|motion[.]js|mobile[.]js|history[.]js|licenses[.]js)"
+                "/(mark[.]png|index[.]html|desktop[.]css|mobile[.]css|variants[.]js|shared[.]js|download[.]js|lyrics[.]js|motion[.]js|mobile[.]js|history[.]js|licenses[.]js|sites[.]js|settings[.]js|tour[.]js|backups[.]js)"
               )
             ) return new WebResourceResponse(
               path.endsWith("png")
@@ -172,6 +172,15 @@ public class Home extends Activity {
               "UTF-8",
               getAssets().open(path.substring(1))
             );
+            // The music sites' icons: the page may not fetch them itself.
+            if (u.toString().startsWith(BASE + "Sites/") && path.endsWith(".png")) {
+              String host = path.substring(7, path.length() - 4);
+              if (SitePictures.host(host)) return new WebResourceResponse(
+                "image/png",
+                null,
+                new FileInputStream(SitePictures.icon(getFilesDir(), host))
+              );
+            }
             Library lib = library;
             if (lib != null && u.toString().startsWith(BASE) && path.matches("/Covers/[0-9a-f]{64}[.]jpg")) {
               Uri image = lib.docs.get(path.substring(1));
@@ -240,7 +249,7 @@ public class Home extends Activity {
     stopSpectrum();
     handler.removeCallbacks(tick);
     loaded = false;
-    music.drop();
+    music.destroy();
     web.destroy();
     super.onDestroy();
   }
@@ -298,7 +307,6 @@ public class Home extends Activity {
       if (!active || !screenOn || !loaded) return;
       Playback p = Playback.instance;
       analyze(p);
-      music.watch();
       if (displayed) {
         String id = p == null ? prefs.getString("song", "") : p.id();
         js(
@@ -367,6 +375,16 @@ public class Home extends Activity {
             library != null &&
             Objects.equals(library.base, next.base) &&
             Objects.equals(library.edit, next.edit);
+          if (next.lost) {
+            library = next;
+            displayed = false;
+            try {
+              js("libraryBroken(" + new Backup(next).list() + ")");
+            } catch (Exception e) {
+              intro("讀取失敗。" + e.getMessage());
+            }
+            return;
+          }
           if (!same || !displayed) {
             library = next;
             Playback service = Playback.instance;
@@ -402,8 +420,12 @@ public class Home extends Activity {
   void render() {
     displayed = true;
     int latest = library.latestUpdate();
-    js("receive(" + library.db.toString() + "," + library.installed + "," + latest + "," + JSONObject.quote(library.versionName) + ")");
+    JSONArray gone = new JSONArray();
+    for (String id : library.view.tracks.keySet()) if (library.song(id) == null) gone.put(id);
+    js("receive(" + library.db.toString() + "," + library.installed + "," + latest + "," + JSONObject.quote(library.versionName) + "," + gone + ")");
     fillQuality();
+    handler.removeCallbacks(daily);
+    handler.postDelayed(daily, 4000);
   }
 
   // Songs from before 2.1.3 get their quality measured in the background; the results are
@@ -454,10 +476,18 @@ public class Home extends Activity {
   }
 
   void change(Change fn, Change afterSave) {
+    change(fn, afterSave, false);
+  }
+
+  // quiet: the page has the change already. It stays as it is and can be used meanwhile.
+  boolean quietly;
+
+  void change(Change fn, Change afterSave, boolean quiet) {
     if (saving) return;
     saving = true;
+    quietly = quiet;
     generation++;
-    getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+    if (!quiet) getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
     Library lib = library;
     io.execute(() -> {
       String error = null;
@@ -470,7 +500,7 @@ public class Home extends Activity {
       }
       String failure = error;
       runOnUiThread(() -> {
-        saving = false;
+        saving = quietly = false;
         if (isDestroyed()) return;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
         if (failure != null) {
@@ -488,7 +518,7 @@ public class Home extends Activity {
               player.lib = lib;
             }
           }
-          render();
+          if (!quiet) render();
         }
       });
     });
@@ -579,12 +609,24 @@ public class Home extends Activity {
       });
     }
 
-    // The YouTube Music tab. The page shows its button only where this method exists.
+    // The music sites. The page offers more than one only where this method exists.
     @JavascriptInterface
-    public void music(boolean on, int top) {
+    public void site(boolean on, int top, String id, String url) {
       runOnUiThread(() -> {
-        if (!isDestroyed()) music.show(on, top);
+        if (isDestroyed()) return;
+        try {
+          if (on) music.show(id, url, top);
+          else music.hide();
+        } catch (Exception e) {
+          message(String.valueOf(e.getMessage()));
+        }
       });
+    }
+
+    // Touches within it stay with LML's page while a site is open.
+    @JavascriptInterface
+    public void siteHole(int left, int top, int right, int bottom) {
+      runOnUiThread(() -> music.hole.set(left, top, right, bottom));
     }
 
     @JavascriptInterface
@@ -602,9 +644,14 @@ public class Home extends Activity {
       runOnUiThread(() -> {
         try {
           if (!isDestroyed()) {
-            if (
-              saving && !action.matches("focus|rotation|volume|play|toggle|queue|prev|next|shuffle|repeat|jump|seek|playNext|reorder|lrclib|openLink")
-            ) message("正在處理曲庫，請稍候");
+            // These take their turn: a library being saved is ready in a moment.
+            boolean waits = action.matches("backup[A-Z][a-z]+|restore|freshLibrary|refetch");
+            boolean held = saving && !action.matches(
+              "focus|rotation|volume|play|toggle|queue|prev|next|shuffle|repeat|jump|seek|playNext|reorder|lrclib|openLink|site[A-Z][a-z]+|audioInfo|backups|missingSongs"
+            );
+            // Lyrics being saved take a moment only: what was asked for meanwhile waits for them.
+            if (held && (quietly || waits)) handler.postDelayed(() -> send(action, data), 120);
+            else if (held) message("正在處理曲庫，請稍候");
             else command(action, new JSONObject(data));
           }
         } catch (Exception e) {
@@ -653,6 +700,165 @@ public class Home extends Activity {
     }).start();
   }
 
+  // What a song's file is made of, in the form the desktop's ffprobe gives it.
+  void audioInfo(String id) {
+    Library lib = library;
+    new Thread(() -> {
+      JSONObject d = new JSONObject();
+      try {
+        JSONObject song = lib.view.tracks.get(id);
+        String file = lib.root.getJSONObject("files").optString(id);
+        d.put("ext", file.substring(file.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT));
+        if (song != null) d.put("seconds", song.optDouble("seconds", 0)).put("quality", song.optString("quality"));
+        Uri doc = lib.docs.get(file);
+        if (doc != null) try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(doc, "r")) {
+          d.put("size", pfd.getStatSize());
+          JSONObject probe = Imports.probe(pfd.getFileDescriptor());
+          if (probe != null) d.put("probe", probe);
+        }
+      } catch (Exception ignored) {
+        // The page shows what is known.
+      }
+      runOnUiThread(() -> js("audioInfoIn(" + JSONObject.quote(id) + "," + d + ")"));
+    }).start();
+  }
+
+  // ---- Copies of the library (Backup.java) and songs whose file is gone.
+  String page(Library lib) throws Exception {
+    return new Backup(lib).list() + "," + Backup.missing(lib).length();
+  }
+
+  // The list as it is now, and why something was not done.
+  void copies(Library lib, Change fn, String done) {
+    io.execute(() -> {
+      String note = done;
+      try {
+        fn.apply();
+      } catch (Exception e) {
+        note = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+      }
+      String told = note;
+      try {
+        String now = page(lib);
+        runOnUiThread(() -> {
+          js("backupsIn(" + now + ")");
+          if (told != null) message(told);
+        });
+      } catch (Exception e) {
+        runOnUiThread(() -> message("無法讀取備份。" + e.getMessage()));
+      }
+    });
+  }
+
+  String triedToday = "";
+
+  // The day's own copy, a while after LML was opened. Nothing is said when all is well.
+  final Runnable daily = () -> {
+    Library lib = library;
+    if (lib == null || lib.lost || isDestroyed() || triedToday.equals(Backup.today())) return;
+    triedToday = Backup.today();
+    io.execute(() -> {
+      try {
+        new Backup(lib).daily();
+      } catch (Exception e) {
+        runOnUiThread(() -> message("曲庫備份失敗。" + e.getMessage()));
+      }
+    });
+  };
+
+  void refetch(List<String> ids) {
+    if (saving) return;
+    Library lib = library;
+    saving = true;
+    generation++;
+    io.execute(() -> {
+      Downloader.reset();
+      String note;
+      boolean fine = false;
+      int bad = 0;
+      Downloader d = null;
+      try {
+        d = new Downloader(this, lib, new JSONObject());
+        bad = d.refetch(ids);
+        note = "已重新下載 " + d.count + " 首" + (bad > 0 ? "，" + bad + " 首無法下載" : "");
+        fine = true;
+      } catch (Downloader.Cancelled stop) {
+        note = "已取消，已完成 " + d.count + " 首";
+      } catch (Exception e) {
+        note = "下載失敗 · " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+      }
+      Downloader.reset();
+      String told = note;
+      boolean ok = fine, some = bad > 0;
+      runOnUiThread(() -> {
+        saving = displayed = false;
+        if (isDestroyed()) return;
+        js("downloadProgress(" + JSONObject.quote(told) + ",true," + ok + ")");
+        // What could not be fetched again is listed with the reason.
+        if (some) js("missingSongs()");
+        reload();
+      });
+    });
+  }
+
+  boolean copyCommand(String key, JSONObject data) throws Exception {
+    Library lib = library;
+    switch (key) {
+      case "backups":
+        new Thread(() -> {
+          try {
+            String now = page(lib);
+            runOnUiThread(() -> js("backupsIn(" + now + ")"));
+          } catch (Exception e) {
+            runOnUiThread(() -> message("無法讀取備份。" + e.getMessage()));
+          }
+        }).start();
+        return true;
+      case "missingSongs": {
+        String gone = Backup.missing(lib).toString();
+        js("missingSongsIn(" + gone + ")");
+        return true;
+      }
+      case "backupNow":
+        copies(lib, () -> new Backup(lib).make(true), "已備份曲庫");
+        return true;
+      case "backupDelete": {
+        String file = data.getString("file");
+        copies(lib, () -> new Backup(lib).delete(file), "已刪除備份");
+        return true;
+      }
+      case "backupLook": {
+        String file = data.getString("file");
+        io.execute(() -> {
+          try {
+            String look = new Backup(lib).look(file).toString();
+            runOnUiThread(() -> js("backupLooked(" + JSONObject.quote(file) + "," + look + ")"));
+          } catch (Exception e) {
+            copies(lib, () -> { throw e; }, null);
+          }
+        });
+        return true;
+      }
+      case "restore":
+      case "freshLibrary": {
+        String file = key.equals("restore") ? data.getString("file") : null;
+        change(() -> new Backup(lib).restore(file), () -> {
+          int gone = Backup.missing(lib).length();
+          runOnUiThread(() -> js("libraryRestored(" + JSONObject.quote(file == null ? "已建立新的曲庫" : "已還原曲庫") + "," + gone + ")"));
+        });
+        return true;
+      }
+      case "refetch": {
+        JSONArray given = new JSONArray(data.getString("value"));
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < given.length(); i++) ids.add(given.getString(i));
+        refetch(ids);
+        return true;
+      }
+    }
+    return false;
+  }
+
   void command(String key, JSONObject data) throws Exception {
     if (key.equals("openLink")) {
       // About page links: only https pages on the hosts it shows, opened in the browser.
@@ -665,6 +871,7 @@ public class Home extends Activity {
       lrclib(data);
       return;
     }
+    if (music.command(key, data)) return;
     if (key.equals("volume")) {
       // LML's own volume. Kept so the player starts at it when the page is not there.
       float value = (float) Math.max(0, Math.min(1, data.optDouble("value", 1)));
@@ -692,6 +899,8 @@ public class Home extends Activity {
       return;
     }
     if (library == null) return;
+    if (copyCommand(key, data)) return;
+    if (library.lost) return;
     Playback p = Playback.instance;
     switch (key) {
       case "demo":
@@ -743,20 +952,24 @@ public class Home extends Activity {
         });
         break;
       }
+      case "audioInfo":
+        audioInfo(data.getString("id"));
+        break;
       case "lyrics":
         change(() -> {
           JSONObject song = library.live(data.getString("id"));
+          if (song == null) return;
           // Lyrics found automatically never replace lyrics the song already has.
           if (data.optBoolean("onlyEmpty") && !song.optString("lyrics").isEmpty()) return;
           song.put("lyrics", data.getString("value"));
-        });
+        }, null, true);
         break;
       case "play":
         ArrayList<String> ids = new ArrayList<>();
         JSONArray list = data.getJSONArray("ids");
         for (int i = 0; i < list.length(); i++) {
           String id = list.getString(i);
-          if (library.view.tracks.containsKey(id)) ids.add(id);
+          if (library.song(id) != null) ids.add(id);
         }
         if (ids.isEmpty()) return;
         int index = Math.max(0, ids.indexOf(data.optString("id")));

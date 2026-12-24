@@ -7,9 +7,9 @@ web = base / "Web"
 web.mkdir(exist_ok=True)
 desktop = base.parent / "LML.app/ui"
 mobile = base.parent / "Android/ui"
-for file in ("variants.js", "shared.js", "mark.png", "lyrics.js", "download.js", "history.js", "licenses.js", "style.css"):
+for file in ("variants.js", "shared.js", "mark.png", "lyrics.js", "download.js", "history.js", "licenses.js", "tour.js", "backups.js", "style.css"):
     copyfile(desktop / file, web / ("desktop.css" if file == "style.css" else file))
-for file in ("mobile.css", "motion.js", "mobile.js"):
+for file in ("mobile.css", "motion.js", "mobile.js", "sites.js", "settings.js"):
     copyfile(mobile / file, web / file)
 copyfile(base / "bridge.js", web / "bridge.js")
 brand = re.search('<div class="brand".*?</div>', (desktop / "index.html").read_text(encoding="utf8")).group()

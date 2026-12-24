@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import AudioToolbox
 import UIKit
 
 final class Downloads {
@@ -125,6 +126,41 @@ final class Downloads {
         }
         if lossless {return rate>0 ? "lossless/\(Int(rate))" : ""}
         return kbps>0 ? "lossy/\(Int(kbps.rounded()))" : ""
+    }
+    // The kind of file and what is in it, with ffprobe's names, as the desktop and Android tell it.
+    // The files here have no extension, so the kind is read from the file itself.
+    static func probe(_ url:URL) -> (String,Record)? {
+        var opened:AudioFileID?
+        guard AudioFileOpenURL(url as CFURL,.readPermission,0,&opened)==noErr, let file=opened else {return nil}
+        defer {AudioFileClose(file)}
+        func read<T>(_ key:AudioFilePropertyID,_ empty:T) -> T? {
+            var value=empty, size=UInt32(MemoryLayout<T>.size)
+            return AudioFileGetProperty(file,key,&size,&value)==noErr ? value : nil
+        }
+        guard let format=read(kAudioFilePropertyDataFormat,AudioStreamBasicDescription()) else {return nil}
+        let depth=abs(Int(read(kAudioFilePropertySourceBitDepth,Int32(0)) ?? 0))
+        let bits=depth>0 ? depth : Int(format.mBitsPerChannel)
+        var stream:Record=["sample_rate":format.mSampleRate,"channels":Int(format.mChannelsPerFrame)]
+        var lossless=true
+        switch format.mFormatID {
+        case kAudioFormatFLAC:stream["codec_name"]="flac"
+        case kAudioFormatAppleLossless:stream["codec_name"]="alac"
+        case kAudioFormatLinearPCM:
+            stream["codec_name"]=(format.mFormatFlags & kAudioFormatFlagIsFloat != 0 ? "pcm_f" : "pcm_s")+"\(bits)"
+        default:
+            lossless=false
+            let names:[AudioFormatID:String]=[kAudioFormatMPEG4AAC:"aac",kAudioFormatMPEG4AAC_HE:"aac",kAudioFormatMPEG4AAC_HE_V2:"aac",
+                                              kAudioFormatMPEGLayer3:"mp3",kAudioFormatOpus:"opus",kAudioFormatAC3:"ac3"]
+            stream["codec_name"]=names[format.mFormatID] ?? ""
+        }
+        if lossless && bits>0 {stream["bits_per_raw_sample"]=bits}
+        if let rate=read(kAudioFilePropertyBitRate,UInt32(0)), rate>0 {stream["bit_rate"]=Int(rate)}
+        var whole=Record()
+        if let seconds=read(kAudioFilePropertyEstimatedDuration,Double(0)), seconds>0 {whole["duration"]=seconds}
+        let kinds:[AudioFileTypeID:String]=[kAudioFileM4AType:"M4A",kAudioFileM4BType:"M4B",kAudioFileMPEG4Type:"MP4",kAudioFileMP3Type:"MP3",kAudioFileFLACType:"FLAC",
+                                            kAudioFileWAVEType:"WAV",kAudioFileAIFFType:"AIFF",kAudioFileAIFCType:"AIFF",kAudioFileCAFType:"CAF",kAudioFileAAC_ADTSType:"AAC"]
+        let kind=read(kAudioFilePropertyFileFormat,UInt32(0)).flatMap{kinds[$0]} ?? ""
+        return (kind,["streams":[stream],"format":whole])
     }
     // Returns the new library and the audio files moved into the library folder, so the caller
     // can remove exactly those files when the library cannot be saved.

@@ -79,9 +79,22 @@ window.previewHost = (() => {
         return emit({ notice: '歌詞暫存於此分頁' })
       }
       case 'music':
-        // Only the Windows app can show the site inside LML.
-        window.open('https://music.youtube.com/', '_blank', 'noopener')
+        // Only the apps can show a site inside LML.
+        if (m.on) window.open(m.url, '_blank', 'noopener')
         return
+      case 'backups':
+        return emit({ backups: [], gone: 0 })
+      case 'backupNow':
+        return emit({ backups: [], gone: 0, notice: '網頁預覽不會備份，請使用 Windows 或 Android 版' })
+      case 'audioInfo': {
+        const t = db.tracks.find((t) => t.file === m.id)
+        const size = +(await fetch(url('Music/Audio/' + t.file), { method: 'HEAD' }).then((r) => r.headers.get('content-length')).catch(() => 0))
+        const ext = t.file.split('.').pop().toUpperCase()
+        return emit({ audioInfo: m.id, info: { ext, size, seconds: t.seconds, quality: t.quality, probe: { streams: [{ codec_name: ext }] } } })
+      }
+      case 'stagePicture':
+        // Kept until the page is left.
+        return emit({ stagePicture: m.image ? URL.createObjectURL(new Blob([Uint8Array.from(atob(m.image), (c) => c.charCodeAt(0))], { type: 'image/jpeg' })) : '' })
       case 'openLink':
         // The preview runs in a browser already: open About page links in a new tab.
         if (/^https:\/\/(github\.com|ffmpeg\.org|lrclib\.net)\//.test(m.url)) window.open(m.url, '_blank', 'noopener')

@@ -19,6 +19,8 @@ partial class Player
         // "lossless/44100" or "lossy/160" (sample rate or kbps); the page turns it into a badge.
         public string quality;
         public List<string> videos = new List<string>();
+        // The page the song was downloaded from, so that it can be fetched again.
+        public string link;
     }
     public class Entry
     {
@@ -1028,7 +1030,7 @@ partial class Player
         return tags;
     }
     Result Import(string stage, string kind, string folder, string target, string fmt, string[] info,
-                  string albumArtist = "")
+                  string albumArtist = "", string wanted = null)
     {
         string source = Path.GetFullPath(info[0]);
         if (!String.Equals(Path.GetDirectoryName(source), stage, StringComparison.OrdinalIgnoreCase) ||
@@ -1044,7 +1046,8 @@ partial class Player
             artist = albumArtist.Trim();
         string hash = StreamHash(source);
         string label = String.IsNullOrWhiteSpace(folder) ? info[1] : folder;
-        Func<Library, Track> find = lib =>
+        // wanted: a song of the catalogue whose file is gone. It gets this one and keeps all else.
+        Func<Library, Track> find = lib => wanted != null ? lib.tracks.Find(x => x.id == wanted) :
             lib.tracks.Find(x => x.videos.Contains(video) || x.hash == hash || x.sourceHash == hash);
         Func<Library, Track, bool> usable = (lib, x) => x != null && File.Exists(Audio(x.file));
         bool known;
@@ -1084,6 +1087,8 @@ partial class Player
             bool reuse = usable(db, t);
             if (!reuse && known)
                 throw new Exception("曲庫已變更，請重新下載");
+            if (t == null && wanted != null)
+                throw new Exception("這首歌已不在曲庫");
             if (t == null)
             {
                 t = new Track { id = NewId(), title = name, name = name, artist = artist };
@@ -1093,6 +1098,8 @@ partial class Player
                 t.artist = artist;
             if (video != "NA" && !t.videos.Contains(video))
                 t.videos.Add(video);
+            if (String.IsNullOrEmpty(t.link) && IsLink(info[9]))
+                t.link = info[9];
             var result = new Result { id = t.id, reused = reuse };
             if (kind == "Albums")
             {
@@ -1127,7 +1134,7 @@ partial class Player
                 if (!l.trackIds.Contains(t.id))
                     l.trackIds.Add(t.id);
             }
-            else if (!db.singles.Contains(t.id))
+            else if (wanted == null && !db.singles.Contains(t.id))
                 db.singles.Add(t.id);
             if (reuse && output != source)
             {

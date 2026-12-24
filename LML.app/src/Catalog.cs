@@ -32,10 +32,10 @@ partial class Player
             using(var reader=new StreamReader(typeof(Catalog).Assembly.GetManifestResourceStream(name+".sql")))
                 return reader.ReadToEnd();
         }
-        public Catalog()
+        public Catalog() : this(Path.Combine(Music,"library.sqlite")) {}
+        public Catalog(string path)
         {
             try {
-                var path=Path.Combine(Music,"library.sqlite");
                 if(File.Exists(path) && (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)
                     throw new IOException("資料庫路徑無效");
                 Check(sqlite3_open16(path,out handle));
@@ -70,6 +70,15 @@ partial class Player
                 if(rc!=101) Check(rc);
                 return null;
             } finally {sqlite3_finalize(stmt);}
+        }
+        // A whole copy of the catalogue as it stands between two writes.
+        public void CopyTo(string path)
+        {
+            Exec("VACUUM INTO '"+path.Replace("'","''")+"'");
+        }
+        public bool Sound()
+        {
+            return Query("PRAGMA quick_check",null)=="ok";
         }
         public Library Read()
         {

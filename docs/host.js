@@ -11,6 +11,18 @@ function syncPhone(mode, params = {}) {
 // Close dialogs only through their explicit controls, including during sync.
 modal.addEventListener('cancel', (e) => e.preventDefault())
 function onHostMessage({ data: d }) {
+  if (d.siteIcon) return siteIconKept(d.siteIcon, d.file)
+  if (d.audioInfo) return audioInfoIn(d.audioInfo, d.info)
+  if (typeof d.stagePicture === 'string') return stagePictureKept(d.stagePicture)
+  if (d.broken) return libraryBroken(d.backups)
+  if (d.backupLook) return backupLooked(d.backupLook, d.look)
+  if (d.backups) {
+    backupsIn(d.backups, d.gone)
+    if (d.notice) toast(d.notice)
+    return
+  }
+  if (d.restored) return libraryRestored(d.notice, d.gone)
+  if (d.missingSongs) return missingSongsIn(d.missingSongs)
   if (d.revision && catalogData) catalogData.modified = d.revision
   if (d.lyricKey) return Lyrics.loaded(d.lyricKey,d.lyricText)
   if (d.miniMinimized) {
@@ -49,9 +61,9 @@ function onHostMessage({ data: d }) {
     document.body.classList.toggle('inMini', d.mini)
     return
   }
-  if (typeof d.music === 'boolean') return musicShown(d.music)
+  if (typeof d.music === 'boolean') return musicShown(d.music, d.tab)
   if (typeof d.musicReady === 'boolean') return musicReady(d.musicReady)
-  if (d.musicPlaying) return audio.pause()
+  if (d.musicPlaying) return sitePlaying(d.musicPlaying)
   if (d.picked) return filesPicked(d.picked)
   if (typeof d.downloadPaused === 'boolean') return downloadPausedChanged(d.downloadPaused)
   if (d.notice) return toast(d.notice)
@@ -100,6 +112,8 @@ function onHostMessage({ data: d }) {
     if (modal.open && modal.querySelector('[data-a=erase],[data-a=confirmAlbum],#confirmArtist'))
       modal.close()
     library(d)
+    Eq.apply()
+    offerTour()
     if (lyricsAfterRefresh) {
       const ids = lyricsAfterRefresh
       lyricsAfterRefresh = null
@@ -156,6 +170,8 @@ function onHostMessage({ data: d }) {
     else bar.removeAttribute('value')
   }
   showPause()
+  // What could not be fetched again is listed with the reason.
+  if (d.refetch && d.failed && modal.open && $('#downloadProgressBar')) missingSongs()
   $('.get').classList.toggle('active', busy)
   $('.get').lastChild.textContent = batchLabel || '下載'
   $('.get').title = busy ? downloadState : '下載音樂'

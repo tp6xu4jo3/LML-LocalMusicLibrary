@@ -24,6 +24,7 @@ header .brand {
 }
 #tools {
   display: flex;
+  gap: 4px;
   margin-right: -10px;
 }
 #tools button,
@@ -840,20 +841,83 @@ main img {
   }
 }
 
-/* As tall as the download button beside it. */
-#tools .music {
+#tools :is(.get, .music) {
   display: grid;
   place-items: center;
   margin: 0;
   padding: 0;
+  border-radius: 50%;
   background: #ffffff10;
 }
-#tools .music svg {
-  width: 29px;
-  height: 29px;
+/* Sliding down from it opens the list of sites, so the page must not take that touch. */
+#tools .music {
+  touch-action: none;
+}
+#tools .music > * {
+  pointer-events: none;
+}
+/* Drawn like the download button beside it: the same rim, colour, size and line. */
+#tools .music {
+  position: relative;
+  color: #eee;
+  border: 1px solid #ffffff16;
 }
 #tools .music img {
-  width: 34px;
+  width: 28px;
+}
+/* The arrow below the icon points down to the other sites. */
+#tools .music:has(.more) > :first-child {
+  translate: 0 -3px;
+}
+#tools .music > .more {
+  position: absolute;
+  inset: -1px;
+  width: 44px;
+  height: 44px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* The search page: its field takes the place of the header's button. */
+.searching:not(.inMusic) #tools [data-a='search'] {
+  display: none;
+}
+.searchBar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 calc(-1 * var(--pad));
+  padding: 8px var(--pad) 12px;
+  background: #0a0b0e;
+}
+.searchBar .round {
+  flex: none;
+  margin: 0;
+}
+.searchBar input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  padding: 0 18px;
+  border: 1px solid #ffffff1f;
+  border-radius: 22px;
+  background: #ffffff12;
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  outline: none;
+}
+.searchBar input:focus {
+  border-color: var(--accent);
+}
+.found {
+  margin-top: 16px;
 }
 /* The site lies behind this page. The app paints the same colour behind both. */
 body.seeThrough {
@@ -865,14 +929,6 @@ body.seeThrough {
   transition:
     translate 0.34s cubic-bezier(0.33, 1, 0.68, 1),
     visibility 0s 0.34s;
-}
-#tools .get {
-  width: auto;
-  display: inline-flex;
-  padding: 0 15px;
-  gap: 6px;
-  border-radius: 24px;
-  background: #ffffff10;
 }
 #stage .songLinks {
   display: flex;
@@ -985,31 +1041,7 @@ body.seeThrough {
   white-space: nowrap;
 }
 
-.versionBadge {
-  position: fixed;
-  top: 52px;
-  left: var(--pad);
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  min-height: 34px;
-  padding: 6px 16px;
-  border-radius: 17px;
-  background: #22272e;
-  color: white;
-  font-size: 14px;
-  box-shadow: 0 6px 18px #0006;
-  z-index: 90;
-  animation: badgeIn 0.18s ease-out;
-}
-.versionBadge small {
-  color: var(--accent);
-  font-size: 12px;
-}
-@keyframes badgeIn {
-  from { opacity: 0; transform: translateY(-4px); }
-}
-/* About page on phones: the dialog is full width, so the tabs and texts use it all. */
+/* The version, licence and terms pages: the window is full width, so the texts use it all. */
 dialog:has(.about) {
   width: 100%;
 }
@@ -1056,3 +1088,41 @@ dialog { --dlg-pad: 20px; }
   scrollbar-width: thin;
   scrollbar-color: #ffffff30 transparent;
 }
+
+/* The list of music sites below its button. */
+.actionPopup.sitePopup {
+  transform-origin: top;
+  animation: sitesIn 0.22s cubic-bezier(0.2, 0.75, 0.3, 1);
+}
+.actionPopup.sitePopup.leaving {
+  /* Under a name of its own: the same animation would not start over. */
+  animation: sitesOut 0.34s cubic-bezier(0.4, 0, 0.6, 1) forwards;
+}
+@keyframes sitesOut {
+  to { opacity: 0; transform: translateY(-14px) scaleY(0.4); }
+}
+@keyframes sitesIn {
+  from { opacity: 0; transform: translateY(-14px) scaleY(0.6); }
+}
+.sitePopup button {
+  min-width: 48px;
+  height: 48px;
+  border-radius: 24px;
+}
+/* The sites' own icons, whole: one frame for all, and no corners taken off. */
+.siteMark img, .sitePopup .siteMark img { border-radius: 0; object-fit: contain; }
+.sitePopup .siteMark img { width: 30px; height: 30px; }
+.sitePopup .own { width: 34px; }
+.sitePopup button:hover { background: none; }
+.sitePopup button.here { background: #88ecde24; }
+/* Song mode's title and cover. */
+#stage .titleLine { justify-content: center; }
+#stage .titleLine h2 { min-width: 0; }
+#stage .scene > * { grid-area: 1 / 1; }
+#now .titleLine b { margin: 0; }
+/* The settings window. */
+dialog:has(.settings, .stageLook, .siteSettings, .audioInfo) { width: min(94vw, 480px); }
+dialog > .heading:has([data-a='dialogBack']) h2 { flex: 1; margin-left: 10px; }
+.settings > button { padding: 0 4px; }
+.settings > :is(.settingSwitch, .settingName) { padding-inline: 4px; }
+.settings > button small { font-size: 12px; }

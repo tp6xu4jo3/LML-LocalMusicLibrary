@@ -161,7 +161,7 @@ public class Playback extends Service {
         if (repeat == 2) {
           p.seekTo(0);
           play();
-        } else if (index + 1 == queue.size() && repeat == 0 && !order.extend(lib.view.tracks.keySet(), id())) {
+        } else if (index + 1 == queue.size() && repeat == 0 && !order.extend(lib.playable(), id())) {
           pause();
           seek(0);
         } else step(1);
@@ -189,7 +189,7 @@ public class Playback extends Service {
   }
 
   void playNext(String id) {
-    if (queue.isEmpty() || id.equals(id()) || !lib.view.tracks.containsKey(id)) return;
+    if (queue.isEmpty() || id.equals(id()) || lib.song(id) == null) return;
     index = order.playNext(id, index);
   }
 
@@ -230,6 +230,7 @@ public class Playback extends Service {
   void play() {
     resume = false;
     if (!ready) return;
+    if (MusicTab.live != null) MusicTab.live.quiet();
     // Become a foreground service before asking for focus. Taps on the notification, the lock
     // screen or a headset button are allowed to do this from the background.
     starting = true;

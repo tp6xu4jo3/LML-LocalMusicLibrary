@@ -1,119 +1,184 @@
 import UIKit
 import WebKit
 
-// Holds LML's page and, below it, the YouTube Music tab. Touches below the header go through to the site.
+// Holds LML's page and, below it, the music sites. Touches below the header go through to the site.
 final class Pane: UIView {
     weak var tab: MusicTab?
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if let tab = tab, tab.takesTouch(point), let site = tab.view {
+        if let tab = tab, tab.takesTouch(point), let site = tab.shown?.view {
             return site.hitTest(convert(point, to: site), with: event)
         }
         return super.hitTest(point, with: event)
     }
 }
 
-// The YouTube Music tab: a second web view that slides in below LML's header. It is a plain web page
-// to LML. It gets no message handler and no access to the library. It lies under LML's own page, which
-// turns transparent, so LML's windows open over it. Android does the same (MusicTab.java).
+// The music sites. Each is a web view that slides in below LML's header and shows the site as it
+// is: LML does not read its songs and does not control it, and the site gets no message handler and
+// no access to the library. The sites lie under LML's own page, which turns transparent, so LML's
+// windows open over them. One player is heard at a time, LML's own or a site's, whichever started
+// last, and the sites stop when LML is left. Android does the same (MusicTab.java).
 @MainActor
 final class MusicTab: NSObject, WKNavigationDelegate, WKUIDelegate {
-    static let home = URL(string: "https://music.youtube.com/")!
-    static let sounding =
-        "[].some.call(document.querySelectorAll('video,audio'),function(m){return !m.paused&&!m.ended&&!m.muted})"
-    static let pause = "document.querySelectorAll('video,audio').forEach(function(m){m.pause()});true"
-    // The site draws its page by script long after it has loaded, so words on the page mean it is there.
-    static let drawn = "location.protocol=='https:'&&!!document.body&&document.body.innerText.trim().length>80"
+    final class Site {
+        let id: String, url: URL
+        var view: WKWebView?
+        var place: NSLayoutConstraint?
+        // Until ready LML's page shows a spinner in its place.
+        var ready = false, failed = false, heard = false
+        var loads = 0
+        init(_ id: String, _ url: URL) {
+            self.id = id
+            self.url = url
+        }
+    }
+    // True when all that plays on the page is silent, like a moving picture. A player that the site
+    // keeps out of its page is not seen here and counts as heard.
+    private static let silent =
+        "(function(){var on=[].filter.call(document.querySelectorAll('video,audio'),function(m){return !m.paused&&!m.ended});" +
+        "return on.length>0&&on.every(function(m){return m.muted||m.volume===0})})()"
+    // StreetVoice signs in on its desktop page only, which fits itself to the phone.
+    private static let desktop =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15"
 
     private let pane: Pane, page: WKWebView
-    private let message: (String) -> Void
     private let playing: () -> Bool
-    // The site has started to play.
+    // A site has started to play.
     private let started: () -> Void
-    private(set) var view: WKWebView?
-    private var place: NSLayoutConstraint?
-    private var open = false, covered = false, failed = false, ready = false, heard = false
+    private var sites = [String: Site]()
+    private(set) var shown: Site?
+    // The site that started last.
+    private weak var last: Site?
+    private var open = false, covered = false, front = true
     // Header height in points, as the page measured it.
     private var top: CGFloat = 0
-    private var ticks = 0, loads = 0
+    // The short list of sites below the button: its touches stay with LML.
+    private var hole = CGRect.null
+    private var ticks = 0
+    private var asked = Set<String>()
 
-    init(pane: Pane, page: WKWebView, message: @escaping (String) -> Void,
-         playing: @escaping () -> Bool, started: @escaping () -> Void) {
+    init(pane: Pane, page: WKWebView, playing: @escaping () -> Bool, started: @escaping () -> Void) {
         self.pane = pane
         self.page = page
-        self.message = message
         self.playing = playing
         self.started = started
         super.init()
         pane.tab = self
     }
+    private func tell(_ function: String, _ args: [Any], then: (() -> Void)? = nil) {
+        guard let data = try? JSONSerialization.data(withJSONObject: args) else { return }
+        page.evaluateJavaScript(function + "(..." + String(decoding: data, as: UTF8.self) + ")") { _, _ in then?() }
+    }
+
+    // ---- Addresses.
+    // "music.example.com" and "www.example.com" are both example.com's.
+    private static func domain(_ host: String) -> String {
+        let parts = host.split(separator: ".").map(String.init), n = parts.count
+        guard n > 2 else { return host }
+        let two = parts[n - 1].count == 2 && ["com", "co", "net", "org", "gov", "edu", "ac", "ne", "or", "idv"].contains(parts[n - 2])
+        return parts.suffix(two ? 3 : 2).joined(separator: ".")
+    }
+    // The site itself, and where people sign in to it.
+    private static func own(_ site: Site, _ host: String?) -> Bool {
+        guard let host = host?.lowercased(), let home = site.url.host?.lowercased() else { return false }
+        func fits(_ pattern: String) -> Bool { host.range(of: "^(" + pattern + ")$", options: .regularExpression) != nil }
+        return domain(host) == domain(home)
+            || home == "music.youtube.com" && fits("(.+[.])?(youtube|google)[.]com")
+            || fits("accounts[.]google[.][a-z.]+|accounts[.]youtube[.]com|(www|m)[.]facebook[.]com|appleid[.]apple[.]com|access[.]line[.]me")
+    }
+
+    // ---- The tab.
     func takesTouch(_ point: CGPoint) -> Bool {
-        open && ready && !covered && point.y >= top && pane.bounds.contains(point)
+        open && shown?.ready == true && !covered && point.y >= top && pane.bounds.contains(point) && !hole.contains(point)
     }
     // An LML window is open over the site, or closed again.
     func cover(_ on: Bool) {
         covered = on
-        if on { view?.endEditing(true) }
+        if on { shown?.view?.endEditing(true) }
     }
-    func show(_ on: Bool, _ height: CGFloat) {
-        top = max(0, height)
-        let change = on != open
-        open = on
-        if on && view == nil { create() }
-        place?.constant = top
-        guard change, let site = view else { return }
-        if on && failed { load() }
-        if !on { site.endEditing(true) }
-        if on && site.isHidden {
-            pane.layoutIfNeeded()
-            site.transform = CGAffineTransform(translationX: pane.bounds.width, y: 0)
-            site.isHidden = false
+    func keep(_ left: CGFloat, _ top: CGFloat, _ right: CGFloat, _ bottom: CGFloat) {
+        hole = right > left && bottom > top ? CGRect(x: left, y: top, width: right - left, height: bottom - top) : .null
+    }
+    func show(_ id: String, _ address: String, _ height: CGFloat) {
+        guard !id.isEmpty, let url = URL(string: address), url.scheme?.lowercased() == "https", url.host != nil else {
+            tell("toast", ["網站網址需以 https:// 開頭"])
+            return
         }
+        top = max(0, height)
+        if let kept = sites[id], kept.url != url { forget(id) }
+        let old = open ? shown : nil, site = sites[id] ?? Site(id, url)
+        sites[id] = site
+        let change = old !== site
+        open = true
+        shown = site
+        if site.view == nil { create(site) } else if site.failed { load(site) }
+        for each in sites.values { each.place?.constant = top }
+        guard change, let view = site.view else { return }
+        old?.view?.endEditing(true)
+        if view.isHidden {
+            pane.layoutIfNeeded()
+            view.transform = CGAffineTransform(translationX: pane.bounds.width, y: 0)
+            view.isHidden = false
+        }
+        tell("musicReady", [site.ready])
         // Both halves start together, once the page has the news.
-        page.evaluateJavaScript("musicReady(\(ready));musicShown(\(on))") { [weak self] _, _ in self?.slide(on) }
+        tell("musicShown", [true, id]) { [weak self] in
+            guard let self = self, self.open, self.shown === site else { return }
+            if let old = old { self.slide(old, -self.pane.bounds.width) }
+            self.slide(site, 0)
+        }
     }
-    private func slide(_ on: Bool) {
-        guard on == open, let site = view else { return }
+    func hide() {
+        guard open else { return }
+        open = false
+        hole = .null
+        let site = shown
+        site?.view?.endEditing(true)
+        tell("musicShown", [false]) { [weak self] in
+            guard let self = self, !self.open, let site = site else { return }
+            self.slide(site, self.pane.bounds.width)
+        }
+    }
+    private func slide(_ site: Site, _ x: CGFloat) {
+        guard let view = site.view else { return }
         let move = UIViewPropertyAnimator(duration: 0.34, controlPoint1: CGPoint(x: 0.33, y: 1),
                                           controlPoint2: CGPoint(x: 0.68, y: 1)) {
-            site.transform = on ? .identity : CGAffineTransform(translationX: self.pane.bounds.width, y: 0)
+            view.transform = CGAffineTransform(translationX: x, y: 0)
         }
         // Hidden, not closed: the page stays as it was.
         move.addCompletion { [weak self] _ in
-            if self?.open == false { site.isHidden = true }
+            guard let self = self else { return }
+            if !self.open || self.shown !== site { view.isHidden = true }
         }
         move.startAnimation()
     }
-    // LML's page shows a spinner over the site until it is drawn.
-    private func load() {
-        guard let site = view else { return }
-        loads += 1
-        failed = false
-        setReady(false)
-        site.load(URLRequest(url: MusicTab.home))
-        check(site, loads, 0)
+    func back() {
+        guard open else { return }
+        if let view = shown?.view, view.canGoBack { view.goBack() } else { hide() }
     }
-    private func check(_ site: WKWebView, _ load: Int, _ tries: Int) {
+
+    // ---- Pages.
+    private func load(_ site: Site) {
+        site.loads += 1
+        site.failed = false
+        setReady(site, false)
+        site.view?.load(URLRequest(url: site.url))
+        // A page that never says it is done is shown as it stands.
+        let load = site.loads
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 150_000_000)
-            guard let self = self, self.waits(site, load) else { return }
-            site.evaluateJavaScript(MusicTab.drawn) { [weak self] value, _ in
-                guard let self = self, self.waits(site, load) else { return }
-                if value as? Bool == true || tries >= 100 { self.setReady(true) }
-                else { self.check(site, load, tries + 1) }
-            }
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            guard let self = self, site.view != nil, load == site.loads, !site.ready, !site.failed else { return }
+            self.setReady(site, true)
         }
     }
-    private func waits(_ site: WKWebView, _ load: Int) -> Bool {
-        site === view && load == loads && !ready && !failed
+    private func setReady(_ site: Site, _ on: Bool) {
+        site.ready = on
+        if site === shown { tell("musicReady", [on]) }
     }
-    private func setReady(_ on: Bool) {
-        ready = on
-        page.evaluateJavaScript("musicReady(\(on))")
-    }
-    private func create() {
+    private func create(_ site: Site) {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         let made = WKWebView(frame: .zero, configuration: config)
+        if let host = site.url.host?.lowercased(), MusicTab.domain(host) == "streetvoice.com" { made.customUserAgent = MusicTab.desktop }
         made.backgroundColor = UIColor(white: 3 / 255, alpha: 1)
         made.isHidden = true
         made.navigationDelegate = self
@@ -126,68 +191,131 @@ final class MusicTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         NSLayoutConstraint.activate([below, made.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
                                      made.leftAnchor.constraint(equalTo: pane.leftAnchor),
                                      made.rightAnchor.constraint(equalTo: pane.rightAnchor)])
-        place = below
-        view = made
+        site.place = below
+        site.view = made
         // LML's page lets the site show through; the pane behind has the same colour.
         page.isOpaque = false
         page.backgroundColor = .clear
         page.scrollView.backgroundColor = .clear
-        load()
+        load(site)
     }
-    // The site's process ended, or LML's own page starts over: the next visit loads the site afresh.
-    func drop() {
-        let old = view
-        view = nil
-        place = nil
-        heard = false
-        failed = false
-        covered = false
-        setReady(false)
-        if open {
-            open = false
-            page.evaluateJavaScript("musicShown(false)")
+    func forget(_ id: String) {
+        if let site = sites.removeValue(forKey: id) { drop(site) }
+    }
+    // The site's process ended, or it is no longer wanted: the next visit loads it afresh.
+    private func drop(_ site: Site) {
+        let old = site.view
+        site.view = nil
+        site.place = nil
+        site.loads += 1
+        site.heard = false
+        site.failed = false
+        setReady(site, false)
+        if site === shown {
+            shown = nil
+            hole = .null
+            if open {
+                open = false
+                tell("musicShown", [false])
+            }
         }
         old?.navigationDelegate = nil
         old?.uiDelegate = nil
         old?.removeFromSuperview()
     }
-    func back() {
-        guard open else { return }
-        if let site = view, site.canGoBack { site.goBack() } else { show(false, top) }
+    // LML's own page starts over.
+    func dropAll() {
+        for site in sites.values { drop(site) }
+        sites.removeAll()
+        covered = false
     }
+
+    // ---- Sound.
+    // LML's own player starts: the sites stop, and may start again when asked to.
     func quiet() {
-        view?.evaluateJavaScript(MusicTab.pause)
+        for site in sites.values { site.view?.pauseAllMediaPlayback(completionHandler: nil) }
     }
-    // Only one of the two players is heard at a time: the one that started last. Called on every tick.
+    // LML is in front, or left. While it is left, the sites are stopped and cannot start. They are
+    // paused first, so that none goes on by itself when LML is back.
+    func visible(_ on: Bool) {
+        front = on
+        for site in sites.values {
+            site.heard = false
+            hold(site)
+        }
+    }
+    private func hold(_ site: Site) {
+        if !front { site.view?.pauseAllMediaPlayback(completionHandler: nil) }
+        site.view?.setAllMediaPlaybackSuspended(!front, completionHandler: nil)
+    }
+    // Called on every tick while LML is in front.
     func watch() {
-        guard let site = view else { return }
         ticks += 1
-        guard ticks % 3 == 0 else { return }
-        site.evaluateJavaScript(MusicTab.sounding) { [weak self] value, _ in
-            guard let self = self, site === self.view else { return }
-            let now = value as? Bool == true, new = now && !self.heard
-            self.heard = now
-            if new {
-                self.started()
-            } else if now && self.playing() {
-                self.heard = false
-                self.quiet()
+        guard front, ticks % 3 == 0 else { return }
+        for site in sites.values { listen(site) }
+    }
+    private func listen(_ site: Site) {
+        guard let view = site.view else { return }
+        view.requestMediaPlaybackState { [weak self] state in
+            guard let self = self, view === site.view else { return }
+            guard state == .playing else {
+                site.heard = false
+                return
+            }
+            view.evaluateJavaScript(MusicTab.silent) { [weak self] value, _ in
+                guard let self = self, self.front, view === site.view else { return }
+                self.heard(site, value as? Bool != true)
             }
         }
     }
+    // The one that started last goes on, the others stop.
+    private func heard(_ site: Site, _ now: Bool) {
+        let new = now && !site.heard
+        site.heard = now
+        if new {
+            last = site
+            for other in sites.values where other !== site { other.view?.pauseAllMediaPlayback(completionHandler: nil) }
+            started()
+        } else if now && (playing() || last !== site) {
+            site.view?.pauseAllMediaPlayback(completionHandler: nil)
+        }
+    }
 
-    private static func own(_ host: String?) -> Bool {
-        host?.range(of: "^((.+[.])?(youtube|google)[.]com|accounts[.]google[.][a-z.]+)$", options: .regularExpression) != nil
+    // ---- The sites' icons. LML's page may not load anything from the network, so they are handed over.
+    func icons(_ hosts: [String], _ fetch: Bool) {
+        for host in hosts.prefix(40) where SitePictures.valid(host) {
+            let kept = SitePictures.kept(host)
+            if let kept = kept { tellIcon(host, kept) }
+            let have = SitePictures.width(kept)
+            // Each site is asked once.
+            guard fetch, have < 96, asked.insert(host).inserted else { continue }
+            Task { [weak self] in
+                do {
+                    if let found = try await SitePictures.find(host, have) { self?.tellIcon(host, found) }
+                } catch {
+                    // Without a network it is asked again next time; the site's name is shown until then.
+                    self?.asked.remove(host)
+                }
+            }
+        }
+    }
+    private func tellIcon(_ host: String, _ png: Data) {
+        tell("siteIconKept", [host, "data:image/png;base64," + png.base64EncodedString()])
+    }
+
+    // ---- What the web views ask.
+    private func owner(of view: WKWebView) -> Site? {
+        sites.values.first { $0.view === view }
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard let link = action.request.url, let scheme = link.scheme?.lowercased() else { return .cancel }
+        guard let site = owner(of: webView), let link = action.request.url, let scheme = link.scheme?.lowercased() else { return .cancel }
         // Frames inside the site may be empty or made by its scripts; no other apps, no plain http.
         if let frame = action.targetFrame, !frame.isMainFrame {
             return ["https", "about", "blob", "data"].contains(scheme) ? .allow : .cancel
         }
         guard scheme == "https" else { return .cancel }
         // Links to other sites open in the usual browser.
-        if action.targetFrame != nil, action.navigationType == .linkActivated, !MusicTab.own(link.host) {
+        if action.targetFrame != nil, action.navigationType == .linkActivated, !MusicTab.own(site, link.host) {
             _ = await UIApplication.shared.open(link)
             return .cancel
         }
@@ -196,28 +324,35 @@ final class MusicTab: NSObject, WKNavigationDelegate, WKUIDelegate {
     // The site may open a window only on a tap: its own pages stay in the tab.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        guard let link = action.request.url, link.scheme?.lowercased() == "https" else { return nil }
-        if MusicTab.own(link.host) { webView.load(action.request) } else { UIApplication.shared.open(link) }
+        guard let site = owner(of: webView), let link = action.request.url, link.scheme?.lowercased() == "https" else { return nil }
+        if MusicTab.own(site, link.host) { webView.load(action.request) } else { UIApplication.shared.open(link) }
         return nil
     }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let site = owner(of: webView) else { return }
+        if !front { hold(site) }
+        if !site.ready { setReady(site, true) }
+    }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        stopped(error)
+        stopped(webView, error)
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        stopped(error)
+        stopped(webView, error)
     }
-    private func stopped(_ error: Error) {
+    private func stopped(_ webView: WKWebView, _ error: Error) {
         let e = error as NSError
         // A newer page took over, or a link was opened elsewhere.
         if (e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
-        if open { message("無法開啟 YouTube Music，請檢查網路連線") }
+        guard let site = owner(of: webView) else { return }
+        let seen = open && site === shown
+        if seen { tell("toast", ["無法開啟網站，請檢查網路連線"]) }
         // Nothing to show yet: back to LML, and the next visit tries again.
-        if !ready {
-            failed = true
-            show(false, top)
+        if !site.ready {
+            site.failed = true
+            if seen { hide() }
         }
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if webView === view { drop() }
+        if let site = owner(of: webView) { drop(site) }
     }
 }

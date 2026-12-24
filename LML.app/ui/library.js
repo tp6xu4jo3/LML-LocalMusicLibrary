@@ -67,6 +67,7 @@ const shuffledCopy = (arr) => {
   }
   return a
 }
+// The name this computer's LML goes by; empty for the plain one.
 const members = (l) => l.files.map((f) => songs.find((s) => s.file === f)).filter(Boolean)
 let singles = [],
   artistSingles = false
@@ -124,8 +125,7 @@ function library({ library: db, missing, importTools }) {
     audio.removeAttribute('src')
     audio.load()
     stage.hidden = true
-    $('#now').innerHTML = ''
-    $('#total').textContent = '0:00'
+    paintNow()
   }
   if (!current && songs.length) {
     current =
@@ -144,9 +144,7 @@ function library({ library: db, missing, importTools }) {
     now()
   }
   if (!current) {
-    $('.miniInfo img').hidden = true
-    $('#mini h2').textContent = 'LML'
-    $('#mini small').textContent = ''
+    showMini()
   }
   render()
   if (importTools) toast('匯入新歌前，請先將 ' + importTools + ' 放入 LML.app/tools')
@@ -425,7 +423,7 @@ const back = () =>
   (returnArtist && route === 'album' ? 'backArtist' : 'home') +
   '" class="back">' +
   icon('back') +
-  esc(returnArtist && route === 'album' ? returnArtist : '我的音樂庫') +
+  esc(returnArtist && route === 'album' ? returnArtist : libraryTitle()) +
   '</button>'
 function albumGrid(items, pin = false) {
   return (
@@ -490,13 +488,13 @@ function render() {
       ['artists','藝人',ar,()=>artistStrip(ar)],
       ['lists','播放清單',ll,()=>ll.map(x=>listCard(x,lists.indexOf(x))).join('')],
     ])
-    page.innerHTML = '<br>' + heading('搜尋結果', result.tabs + btn('home','x','清除搜尋','round')) + result.body
+    page.innerHTML = '<br>' + heading('搜尋結果', btn('home','x','清除搜尋','round')) + result.tabs + result.body
     return
   }
   if (route === 'home') {
     shown = mix
     page.innerHTML =
-      '<section class="hero"><canvas class="wave"></canvas><div><h1>我的音樂庫</h1><p>' +
+      '<section class="hero"><canvas class="wave"></canvas><div class="cut"><h1 class="cut">' + esc(libraryTitle()) + '</h1><p>' +
       albums.length +
       ' 張專輯　·　' +
       songs.length +
