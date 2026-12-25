@@ -4,7 +4,6 @@ const settingRow = (page, name, detail = '') =>
   '<button data-a="setting" data-v="' + page + '"><span>' + name + '</span><small class="cut">' + detail + '</small>' + icon('right') + '</button>'
 const settingSwitch = (id, name, detail, on) =>
   '<label class="switch settingSwitch"><span>' + name + (detail && '<small>' + detail + '</small>') + '</span><input id="' + id + '" type="checkbox"' + (on ? ' checked' : '') + '></label>'
-const keepsCopies = LML.platform !== 'ios'
 function showSettings() {
   dialog(
     '設定',
@@ -15,7 +14,7 @@ function showSettings() {
       (manySites
         ? '<h3>分頁網站</h3>' + settingRow('sites', '網站清單', esc(siteList.map((s) => s.name).join('、')))
         : '') +
-      (keepsCopies ? '<h3>曲庫</h3>' + settingRow('backups', '備份與還原') : '') +
+      '<h3>曲庫</h3>' + settingRow('backups', '備份與還原') +
       '<h3>說明</h3>' + settingRow('tour', '使用導覽') + settingRow('version', '版本', esc(appVersion || 'v' + releases[0][0])) + settingRow('licences', '授權') + settingRow('terms', '使用條款') + settingRow('github', 'GitHub') + '</section>',
   )
   $('#autoLyrics').onchange = (e) => {
@@ -127,7 +126,7 @@ function phoneTour() {
         ['#tools .get', '加入音樂', '「下載音樂」可貼上連結，一行一個；「從檔案匯入」加入手機裡的音檔。兩者都能選擇存成單曲、專輯或播放清單。'],
         hasTab && ['#tools .music', '音樂網站', '點一下開啟 ' + homeSite().name + '，按鈕會變成 LML 標誌，再點一次回來。' + (manySites ? '從按鈕往下滑會列出所有網站，再點一下選擇。' : '')],
         ['#tools [data-a=search]', '搜尋', '搜尋自己的歌曲、專輯、藝人與播放清單。'],
-        ['#tools .gear', '設定', '曲庫名稱、歌曲模式外觀、自動找歌詞' + (manySites ? '、網站清單' : '') + (keepsCopies ? '、備份與還原' : '') + '，以及這份導覽都在這裡。'],
+        ['#tools .gear', '設定', '曲庫名稱、歌曲模式外觀、自動找歌詞' + (manySites ? '、網站清單' : '') + '、備份與還原，以及這份導覽都在這裡。'],
         android && ['', '和電腦同步', '用 USB 線接上電腦，在電腦版 LML 按「手機同步」，就能把曲庫傳過來，或把手機上的歌傳回去。'],
       ].filter(Boolean),
     },

@@ -1,7 +1,8 @@
 'use strict'
-// Copies of the library, and songs whose file is gone. Shared by the desktop and Android; the
-// iPhone app keeps no copies.
+// Copies of the library, and songs whose file is gone. Shared by the desktop and the phones.
 const phoneCopies = typeof LML !== 'undefined'
+// The iPhone keeps everything inside the app; lyrics and covers are in the library itself.
+const inApp = phoneCopies && LML.platform === 'ios'
 const copiesBusy = () => busy || (typeof phoneRunning !== 'undefined' && phoneRunning)
 // What to try before fetching a file again.
 const binFirst = phoneCopies ? '' : '音檔若還在 Windows 資源回收筒，先救回來最好。'
@@ -17,8 +18,8 @@ function backupsIn(list, gone = 0) {
   if (!box) return
   box.innerHTML =
     (libraryLost
-      ? '<p>曲庫檔案遺失或已損壞，無法讀取。' + (list.length ? '選擇一份備份還原。' : '') + '音檔、歌詞與封面都還在' + (phoneCopies ? '' : '，損壞的檔案也會保留') + '。</p>'
-      : '<p>手動備份會一直保留，不需要時可以自己刪除。每天第一次開啟 LML 時也會自動備份，只留最近 3 份。備份包含歌曲資訊、下載連結、專輯、播放清單、歌詞與封面的對應，不包含音檔。</p>') +
+      ? '<p>曲庫檔案遺失或已損壞，無法讀取。' + (list.length ? '選擇一份備份還原。' : '') + (inApp ? '音檔都還在' : '音檔、歌詞與封面都還在') + (phoneCopies && !inApp ? '' : '，損壞的檔案也會保留') + '。</p>'
+      : '<p>手動備份會一直保留，不需要時可以自己刪除。每天第一次開啟 LML 時也會自動備份，只留最近 3 份。備份包含歌曲資訊、下載連結、專輯、播放清單、歌詞與封面' + (inApp ? '，不包含音檔。備份存在 App 裡，刪除 LML 時會一起消失' : '的對應，不包含音檔') + '。</p>') +
     '<div class="backupList">' +
     (list
       .map((b) => '<button data-file="' + esc(b.file) + '"' + (b.damaged ? ' disabled' : '') + '><b>' + esc(b.when) + '<span' + (b.kind === 'manual' ? '' : ' class="quiet"') + '>' + backupKinds[b.kind] + '</span>' + '</b><small>' +
@@ -40,7 +41,7 @@ function backupsIn(list, gone = 0) {
     send('backupNow')
   }
   if (fresh) fresh.onclick = () => {
-    box.innerHTML = '<p>新的曲庫是空的。' + (phoneCopies ? '音檔會留在 Music/LML/Audio，備份也不會刪除。' : '原本的檔案會保留在 Music 資料夾，備份也不會刪除。') + '</p><div class="editorActions"><button class="localImage back">返回</button><button class="pill go">建立</button></div>'
+    box.innerHTML = '<p>新的曲庫是空的。' + (inApp ? '音檔會留在 App 裡，備份也不會刪除。' : phoneCopies ? '音檔會留在 Music/LML/Audio，備份也不會刪除。' : '原本的檔案會保留在 Music 資料夾，備份也不會刪除。') + '</p><div class="editorActions"><button class="localImage back">返回</button><button class="pill go">建立</button></div>'
     box.querySelector('.back').onclick = backupSettings
     box.querySelector('.go').onclick = (e) => {
       e.target.disabled = true
@@ -55,7 +56,7 @@ function backupLooked(file, d) {
   box.innerHTML =
     '<table>' + change('歌曲', 'songs') + change('專輯', 'albums') + change('播放清單', 'lists') + '</table>' +
     (d.later ? '<p>備份之後加入的 ' + d.later + ' 首歌會保留，放在「全部歌曲」。</p>' : '') +
-    (d.lost ? '<p class="warn">有 ' + d.lost + ' 首歌的音檔已不在，還原後暫時不會顯示。' + (d.again ? '其中 ' + d.again + ' 首可以在還原後重新下載。' : '') + '' + binFirst + '</p>' : '') +
+    (d.lost ? '<p class="warn">有 ' + d.lost + ' 首歌的音檔已不在，還原後暫時不會顯示。' + (d.again ? '其中 ' + d.again + ' 首可以在還原後重新下載。' : '') + binFirst + '</p>' : '') +
     (d.was ? '<p>還原前會先保存目前的曲庫，選錯可以再換回來。</p>' : '') +
     '<div class="editorActions"><button class="localImage back">返回</button>' + (file.startsWith('manual-') ? '<button class="localImage drop">刪除備份</button>' : '') + '<button class="pill go">還原</button></div>'
   box.querySelector('.back').onclick = backupSettings

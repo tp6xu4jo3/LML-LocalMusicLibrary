@@ -10,6 +10,7 @@ targets:
       - SitePictures.swift
       - LMLIcon@2x.png
       - LMLIcon@3x.png
+      - Backup.swift
       - Catalog.swift
       - Downloads.swift
       - Spectrum.swift

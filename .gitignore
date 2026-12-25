@@ -1,6 +1,8 @@
 /Music/
 /LML.app/data/
 /LML.app/tools/
+/release/
+/LML.app/build/
 /Android/build/
 /Android/signing/
 /Android/toolchain/

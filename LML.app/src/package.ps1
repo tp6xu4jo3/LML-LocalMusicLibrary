@@ -1,7 +1,9 @@
+# Builds the installer, release/LML-Setup-<version>.exe, from LML.exe and Android/LML.apk.
 $ErrorActionPreference='Stop'
 Push-Location "$PSScriptRoot/../.."
 try{
- $dir=Join-Path $PWD ('Android/build/'+[guid]::NewGuid().ToString('N'))
+ $dir=Join-Path $PWD ('LML.app/build/'+[guid]::NewGuid().ToString('N'))
+ $zip="$dir.zip"
  New-Item -ItemType Directory -Path "$dir/LML.app/ui","$dir/Music/Audio","$dir/Android" | Out-Null
  Copy-Item LML.exe $dir
  # Licence texts install beside LML.exe, as the third-party licences require.
@@ -23,8 +25,12 @@ try{
  $album=@{id='lml_preview';title=$demo.title;artist=$demo.artist;entries=$entries}
  @{version=1;tracks=$tracks;albums=@($album);playlists=@();artistCovers=@{};singles=@();modified=0}|ConvertTo-Json -Depth 8|Set-Content "$dir/Music/library.json" -Encoding utf8NoBOM
  Copy-Item docs/sample/album.json "$dir/Music/credits.json"
- $zip="$dir.zip"
  [IO.Compression.ZipFile]::CreateFromDirectory($dir,$zip)
- & "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:LML.app\src\LML.ico /out:Android\build\LML-Setup.exe /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/resource:$zip,LML.zip" LML.app\src\Setup.cs LML.app\src\Version.cs
+ $version=(Get-Item LML.exe).VersionInfo.ProductVersion
+ New-Item -ItemType Directory release -Force | Out-Null
+ & "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:LML.app\src\LML.ico "/out:release\LML-Setup-$version.exe" /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/resource:$zip,LML.zip" LML.app\src\Setup.cs LML.app\src\Version.cs
  if($LASTEXITCODE){throw 'Setup build failed'}
-} finally {Pop-Location}
+} finally {
+ $dir,$zip | Where-Object {$_ -and (Test-Path -LiteralPath $_)} | Remove-Item -Recurse -Force
+ Pop-Location
+}

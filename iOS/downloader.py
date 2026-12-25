@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 import time
 from functools import lru_cache
@@ -32,11 +33,32 @@ VIDEO = ("mp4", "mov")
 FORMAT = "/".join(["bestaudio[ext=%s]" % e for e in AUDIO] + ["best[ext=%s]" % e for e in VIDEO])
 
 
+KNOWN = (
+    (r"\bprivate\b", "已設為私人"),
+    (r"getaddrinfo|timed out|unable to connect|connection (?:refused|reset|aborted)|failed to resolve|unable to resolve", "網路連線失敗"),
+    (r"not available in your|geo.?restrict|in your country", "這個地區無法播放"),
+    (r"confirm your age|age.?restrict", "有年齡限制"),
+    (r"unavailable|removed|terminated|no longer|http error 404|http error 410", "已下架或找不到"),
+)
+
+
+# Why a song could not be fetched again, in the words the other versions use (Downloader.java).
+def plainly(problem):
+    for pattern, words in KNOWN:
+        if re.search(pattern, problem.lower()):
+            return words
+    problem = re.sub(r"^ERROR:\s*(\[[^\]]*\]\s*([^\s:]+:\s*)?)?", "", problem)
+    return problem[:160] + "…" if len(problem) > 160 else problem
+
+
 def run(folder):
     job = Path(folder)
     request = json.loads((job / "request.json").read_text())
-    rows, failed = [], []
+    rows, failed, problems = [], [], {}
     cancelled = False
+    # Songs of the library whose file is gone: each has its id and its link, and gives one file.
+    again = request.get("again") or []
+    song = ""
 
     def stop():
         # "取消" in the app writes this file; the download ends at the next check.
@@ -72,7 +94,7 @@ def run(folder):
         file = Path(done) if done else None
         if not file or not file.is_file() or file.parent != job or file.suffix[1:].lower() not in AUDIO + VIDEO:
             return
-        if not info.get("id") or any(row["file"] == file.name for row in rows):
+        if not info.get("id") or any(row["file"] == file.name or song and row["again"] == song for row in rows):
             return
         site = info.get("extractor_key") or "Youtube"
         # YouTube ids stay bare, as before 2.1.3; ids from other sites carry the site's name.
@@ -80,7 +102,14 @@ def run(folder):
         rows.append(dict(video=video, file=file.name, title=info.get("title") or str(info["id"]),
                          artist=info.get("artist") or info.get("uploader") or "本機音樂",
                          album=info.get("playlist_title") or info.get("album") or info.get("title") or "下載",
+                         link=str(info.get("webpage_url") or ""), again=song,
                          acodec=str(info.get("acodec") or ""), abr=str(info.get("abr") or "")))
+
+    def fail(label, text):
+        if song:
+            problems[song] = plainly(text)
+        else:
+            failed.append(label + text)
 
     try:
         import certifi
@@ -89,12 +118,12 @@ def run(folder):
         if sys.platform == "ios":
             register_ios_runtime()
         # One link per line, downloaded in turn; repeats are skipped.
-        links = list(dict.fromkeys(x for x in request["link"].split() if x))[:50]
+        links = [x["link"] for x in again] or list(dict.fromkeys(x for x in request["link"].split() if x))[:50]
         if not links:
             raise ValueError("請貼上連結")
         opts = dict(format=FORMAT, outtmpl=str(job / "%(id).80B.%(ext)s"),
                     noplaylist=request["kind"] == "Singles", quiet=True, cachedir=False,
-                    fixup="never", progress_hooks=[update], ignoreerrors=True,
+                    fixup="never", progress_hooks=[update], ignoreerrors=not again,
                     max_filesize=512*1024*1024, noprogress=True, no_warnings=True)
         if request["kind"] == "Singles":
             opts["playlist_items"] = "1"
@@ -102,10 +131,12 @@ def run(folder):
             if (job / "cancel").exists():
                 cancelled = True
                 break
+            if again:
+                song = again[n - 1]["id"]
             label = "第 %d 個連結：" % n if len(links) > 1 else ""
             (job / "link").write_text("%d/%d" % (n, len(links)))
             if urlparse(link).scheme != "https" or '"' in link:
-                failed.append(label + "請貼上 https:// 開頭的連結")
+                fail(label, "請貼上 https:// 開頭的連結")
                 continue
             before = len(rows)
             try:
@@ -115,13 +146,15 @@ def run(folder):
                 cancelled = True
                 break
             except Exception as error:
-                failed.append(label + str(error)[:200])
+                fail(label, str(error)[:200])
                 continue
             if len(rows) == before:
-                failed.append(label + "此網站沒有 iPhone 能使用的音訊格式，請用電腦版或 Android 下載")
-        if not rows:
+                fail(label, "此網站沒有 iPhone 能使用的音訊格式，請用電腦版或 Android 下載")
+        if not rows and not again:
             raise ValueError("已取消" if cancelled else "\n".join(failed[:5]) or "沒有可用的音訊，請檢查連結與網路")
         result = {"songs": rows, "failed": failed, "cancelled": cancelled}
+        if again:
+            result["problems"] = problems
     except Exception as error:
         result = {"error": str(error)[:600]}
     (job / "result.json").write_text(json.dumps(result))

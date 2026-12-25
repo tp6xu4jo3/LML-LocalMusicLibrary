@@ -49,10 +49,11 @@ function cleanArtist(name) {
 // Video titles name the artist too: "ヨルシカ - 晩餐歌", "ヨルシカ「晩餐歌」". Keep the part that is not the artist.
 function dropArtist(title, artist) {
   // Also 【】 and quotes: "周杰倫【晴天】", "NewJeans (뉴진스) 'Ditto'".
-  const quoted = title.match(/[「『【](.+?)[」』】]|(?<=^|\s|\))['‘"“](.+?)['’"”](?=\s|$)/)
+  // No lookbehind anywhere in the shared files: before iOS 16.4 it keeps the whole file from loading.
+  const quoted = title.match(/[「『【](.+?)[」』】]|(^|\s|\))['‘"“](.+?)['’"”](?=\s|$)/)
   if (quoted) {
-    const outside = lyricKey(title.replace(quoted[0], ' '))
-    if (!outside || (artist && lyricKey(artist).includes(outside))) title = quoted[1] || quoted[2]
+    const outside = lyricKey(title.replace(quoted[0].slice((quoted[2] || '').length), ' '))
+    if (!outside || (artist && lyricKey(artist).includes(outside))) title = quoted[1] || quoted[3]
   }
   const parts = title.split(/\s+[-–—|/]\s+|\s*[｜／]\s*/)
   if (parts.length > 1 && artist) {
@@ -98,7 +99,7 @@ const tagWords = new RegExp('(' + videoTag + ')', 'gi')
 // Outside brackets: tags as words, or glued to the title in CJK ("晴天官方MV").
 const looseTags = [
   /\b(official\s+(live\s+)?(music\s+|performance\s+|lyrics?\s+)?video|official\s+(audio|visuali[sz]er|mv|m\/v|pv)|(lyrics?|music|performance)\s+video|special\s+clip)\b/gi,
-  /(官方|公式|完整版|高畫質|高画質|中字)*\s*(\bmv\b|\bpv\b|m\/v|(?<=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}])(mv|pv))(?=\s|$|[-–—|｜「『/／]|[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}])/giu,
+  /(官方|公式|完整版|高畫質|高画質|中字)*\s*(\bmv\b|\bpv\b|m\/v)(?=\s|$|[-–—|｜「『/／]|[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}])/giu,
   /(^|\s)(官方|公式|中字|中文字幕|歌詞版|動態歌詞|高畫質|高画質|高音質|lyrics?(\s*歌詞)?|歌詞|4k|hd|hq|\d{3,4}p|ミュージックビデオ|뮤직비디오)(?=\s|$)/giu,
 ]
 const fullWidth = (s) => s.replace(/[Ａ-Ｚａ-ｚ０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))

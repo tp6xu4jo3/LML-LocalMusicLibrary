@@ -23,7 +23,8 @@ final class Downloads {
         else {try? FileManager.default.removeItem(at:flag)}
     }
 
-    func start(_ request:Record, root:URL, notify:@escaping (String,[Any])->Void, commit:@escaping (URL)throws->Void) {
+    // commit brings the songs in, and answers what to tell when it is not the usual.
+    func start(_ request:Record, root:URL, notify:@escaping (String,[Any])->Void, commit:@escaping (URL)throws->(text:String,ok:Bool)?) {
         guard !busy else {return}
         let job = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         do {
@@ -38,11 +39,13 @@ final class Downloads {
             UIApplication.shared.endBackgroundTask(task)
             task = .invalid
         }
+        let again=request["again"] != nil
         let timer=Timer.scheduledTimer(withTimeInterval:0.5,repeats:true){ _ in
             if let raw=try? String(contentsOf:job.appendingPathComponent("progress"),encoding:.utf8),let percent=Int(raw){
                 let link=(try? String(contentsOf:job.appendingPathComponent("link"),encoding:.utf8)) ?? ""
                 let many=link.split(separator:"/").last.map{$0 != "1"} ?? false
-                notify("downloadProgress",[(many ? "第 \(link) 個連結 · " : "")+"正在下載",false,false,percent])
+                let which=again ? "第 \(link) 首 · " : many ? "第 \(link) 個連結 · " : ""
+                notify("downloadProgress",[which+"正在下載",false,false,percent])
             }
         }
         worker.async {
@@ -58,7 +61,12 @@ final class Downloads {
                 self.job=nil
                 do {
                     guard status==0 || FileManager.default.fileExists(atPath:job.appendingPathComponent("result.json").path) else {throw NSError(domain:"LML",code:1,userInfo:[NSLocalizedDescriptionKey:"Python 啟動失敗"])}
-                    try commit(job)
+                    if let told=try commit(job) {
+                        var news:[Any]=[told.text,true,told.ok]
+                        if told.ok {news.append(100)}
+                        notify("downloadProgress",news)
+                        return
+                    }
                     // Some links of a batch may have failed while others came in.
                     let result=(try? JSONSerialization.jsonObject(with:Data(contentsOf:job.appendingPathComponent("result.json")))) as? Record
                     let failed=result?["failed"] as? [String] ?? [], songs=(result?["songs"] as? [Any])?.count ?? 0
@@ -176,15 +184,22 @@ final class Downloads {
         for song in songs {
             guard let video=song["video"], !video.isEmpty, let file=song["file"],
                   !file.contains("/"), !file.hasPrefix(".") else {continue}
-            if let old=tracks.first(where:{$0["video"] as? String == video}),let key=old["id"] as? String {ids.append(key);continue}
+            let old=tracks.firstIndex{$0["video"] as? String == video}
+            let key=old.flatMap{tracks[$0]["id"] as? String} ?? UUID().uuidString
+            ids.append(key)
+            // A song of the library whose file is gone takes the new one.
+            if old != nil, FileManager.default.fileExists(atPath:root.appendingPathComponent(key).path) {continue}
             let url=job.appendingPathComponent(file)
             let audio=try AVAudioPlayer(contentsOf:url)
             let quality=Downloads.quality(url,sourceCodec:song["acodec"] ?? "",sourceKbps:Double(song["abr"] ?? "") ?? 0)
-            let key=UUID().uuidString
             try FileManager.default.moveItem(at:url,to:root.appendingPathComponent(key))
             moved.append(root.appendingPathComponent(key))
-            tracks.append(["id":key,"title":song["title"] ?? video,"artist":artist.isEmpty ? song["artist"] ?? "" : artist,"seconds":audio.duration,"video":video,"quality":quality])
-            ids.append(key)
+            var track:Record=["id":key,"title":song["title"] ?? video,"artist":artist.isEmpty ? song["artist"] ?? "" : artist,"video":video]
+            if let old=old {track=tracks[old]}
+            track["seconds"]=audio.duration
+            track["quality"]=quality
+            if let link=song["link"], link.hasPrefix("https://") {track["link"]=link}
+            if let old=old {tracks[old]=track} else {tracks.append(track)}
         }
         } catch {
             for url in moved {try? FileManager.default.removeItem(at:url)}
@@ -215,5 +230,42 @@ final class Downloads {
             db[key]=groups
         }
         return (db,moved)
+    }
+    // Songs whose file was gone, fetched again (Backup.swift): each file takes its song's old place.
+    // Answers like merge, and why others failed.
+    func refill(_ job:URL,ids:[String],into library:Record,root:URL) throws -> (library:Record,moved:[URL],problems:[String:String],cancelled:Bool) {
+        let result=(try? JSONSerialization.jsonObject(with:Data(contentsOf:job.appendingPathComponent("result.json")))) as? Record
+        guard var problems=result?["problems"] as? [String:String] else {
+            throw NSError(domain:"LML",code:2,userInfo:[NSLocalizedDescriptionKey:result?["error"] as? String ?? "無法下載"])
+        }
+        let songs=result?["songs"] as? [[String:String]] ?? [], cancelled=result?["cancelled"] as? Bool ?? false
+        var tracks=library["tracks"] as? [Record] ?? [], moved=[URL]()
+        for id in ids {
+            guard let song=songs.first(where:{$0["again"] == id}), let file=song["file"], !file.contains("/"), !file.hasPrefix(".") else {
+                if !cancelled && problems[id] == nil {problems[id]="沒有 iPhone 能使用的音訊"}
+                continue
+            }
+            let url=job.appendingPathComponent(file), place=root.appendingPathComponent(id)
+            guard UUID(uuidString:id) != nil, let i=tracks.firstIndex(where:{$0["id"] as? String == id}),
+                  !FileManager.default.fileExists(atPath:place.path) else {continue}
+            guard let audio=try? AVAudioPlayer(contentsOf:url) else {
+                problems[id]="下載的音檔無法播放"
+                continue
+            }
+            let quality=Downloads.quality(url,sourceCodec:song["acodec"] ?? "",sourceKbps:Double(song["abr"] ?? "") ?? 0)
+            do {try FileManager.default.moveItem(at:url,to:place)} catch {
+                problems[id]="無法儲存音檔"
+                continue
+            }
+            moved.append(place)
+            tracks[i]["seconds"]=audio.duration
+            tracks[i]["quality"]=quality
+            // They told of the file that is gone.
+            tracks[i]["hash"]=nil
+            tracks[i]["sourceHash"]=nil
+        }
+        var next=library
+        next["tracks"]=tracks
+        return (next,moved,problems,cancelled)
     }
 }

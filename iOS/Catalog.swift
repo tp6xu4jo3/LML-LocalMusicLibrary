@@ -29,13 +29,47 @@ final class Catalog {
         defer {sqlite3_finalize(stmt)}
         let result=sqlite3_step(stmt)
         if result == SQLITE_DONE {return nil}
-        guard result == SQLITE_ROW,let value=sqlite3_column_text(stmt,0) else {throw CocoaError(.fileReadCorruptFile)}
+        if result != SQLITE_ROW {try check(result)}
+        guard let value=sqlite3_column_text(stmt,0) else {throw CocoaError(.fileReadCorruptFile)}
         return String(cString:value)
     }
     func load() throws -> [String:Any]? {
         guard let json=try scalar(source("read")) else {return nil}
         guard let db=try JSONSerialization.jsonObject(with:Data(json.utf8)) as? [String:Any] else {throw CocoaError(.fileReadCorruptFile)}
         return db
+    }
+    // Whether SQLite finds the whole file in order.
+    func sound() -> Bool {(try? scalar("PRAGMA quick_check")) == "ok"}
+    // The library's file itself is damaged. Anything else, such as a full disk, may pass.
+    static func damaged(_ error:Error) -> Bool {
+        let e=error as NSError
+        if e.domain=="LML.SQLite" {return [SQLITE_ERROR,SQLITE_CORRUPT,SQLITE_NOTADB].contains(Int32(e.code))}
+        let code=(error as? CocoaError)?.code
+        return code == .fileReadCorruptFile || code == .propertyListReadCorrupt
+    }
+    // A library in the place of one that cannot be read. The old file is kept in Damaged, and is put
+    // back when the new one fails.
+    static func renew(_ root:URL,_ db:[String:Any]) throws -> Catalog {
+        let files=FileManager.default, kept=root.appendingPathComponent("Damaged/"+UUID().uuidString)
+        let names=["library.sqlite","library.sqlite-wal","library.sqlite-shm","library.sqlite-journal"]
+        var moved=[String](), cleared=false
+        do {
+            try files.createDirectory(at:kept,withIntermediateDirectories:true)
+            for name in names where files.fileExists(atPath:root.appendingPathComponent(name).path) {
+                try files.moveItem(at:root.appendingPathComponent(name),to:kept.appendingPathComponent(name))
+                moved.append(name)
+            }
+            cleared=true
+            let made=try Catalog(root)
+            try made.save(db)
+            if moved.isEmpty {try? files.removeItem(at:kept)}
+            return made
+        } catch {
+            if cleared {for name in names {try? files.removeItem(at:root.appendingPathComponent(name))}}
+            for name in moved {try? files.moveItem(at:kept.appendingPathComponent(name),to:root.appendingPathComponent(name))}
+            if (try? files.contentsOfDirectory(atPath:kept.path))?.isEmpty == true {try? files.removeItem(at:kept)}
+            throw error
+        }
     }
     // Refuses references SQLite would reject and stamps the revision like the other platforms.
     // repair drops only references to songs that no longer exist (old library.json files).

@@ -37,8 +37,8 @@ const LML = {
     field.focus()
   },
   cover(name){return name?.startsWith('data:image/jpeg;base64,') ? name : null},
-  update(library,version){
-    receive(library,undefined,undefined,version)
+  update(library,version,gone){
+    receive(library,undefined,undefined,version,gone)
     focusMotion(true)
   }
 }

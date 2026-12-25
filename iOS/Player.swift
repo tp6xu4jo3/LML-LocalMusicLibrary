@@ -22,6 +22,13 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     let downloads = Downloads()
     private var db: Record = ["tracks": [Record](), "albums": [Record](), "playlists": [Record](), "singles": [String](), "artistCovers": [String:String]()]
     private var tracks: [Record] { db["tracks"] as? [Record] ?? [] }
+    // Songs whose audio file is not on this iPhone. The page leaves them out.
+    private var gone = Set<String>()
+    // The library's file is damaged, or gone while there are copies of it (Backup.swift).
+    private var lost = false
+    private var backups: Backup { Backup(root) }
+    private let copying = DispatchQueue(label: "local.lml.backup")
+    private var triedToday = ""
     // Copies picked in the import window, kept until "開始匯入", and whether an import is running.
     private var picked=[URL]()
     private var importing=false
@@ -90,7 +97,10 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         }
         // The music sites stop when LML is left or the screen is locked. LML's own songs play on.
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.music.visible(false) }
-        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in self?.music.visible(true) }
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.music.visible(true)
+            self?.dailySoon()
+        }
         return true
     }
     private func interruption(_ note: Notification) {
@@ -140,6 +150,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         view.evaluateJavaScript(function + "(..." + String(decoding:data,as:UTF8.self) + ")")
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        lost = false
         do {
             catalog = try catalog ?? Catalog(root)
             if let existing = try catalog.load() {
@@ -150,20 +161,144 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
                 let repaired = try Catalog.checked(saved, repair: true)
                 try catalog.save(repaired)
                 db = repaired
+            } else if !backups.names().isEmpty {
+                broken()
+                return
             } else {
                 call("demoProgress",[0])
                 defer {call("demoProgress",[100])}
                 try installDemo()
             }
             ready = true
-            call("LML.update",[db,appVersion])
+            show()
             fillQuality()
-        } catch { call("toast",["無法讀取曲庫"]) }
+            dailySoon()
+        } catch {
+            if Catalog.damaged(error) { broken() } else { call("toast",["無法讀取曲庫"]) }
+        }
+    }
+    // The names of the audio files, which are the songs' ids.
+    private func here() -> Set<String> {
+        Set((try? FileManager.default.contentsOfDirectory(atPath:root.path)) ?? [])
+    }
+    // Gives the page the library.
+    private func show() {
+        gone=Set(tracks.compactMap{$0["id"] as? String}).subtracting(here())
+        call("LML.update",[db,appVersion,Array(gone)])
+    }
+
+    // ---- Copies of the library (Backup.swift) and songs whose file is gone, as on Android.
+    private func broken() {
+        ready = false
+        lost = true
+        catalog = nil
+        call("libraryBroken",[backups.list()])
+    }
+    // The list as it is now, and why something was not done.
+    private func copies(_ done:String?=nil,_ work:@escaping @Sendable () throws->Void={}) {
+        let backups=self.backups
+        copying.async { [weak self] in
+            var note=done
+            do {try work()} catch {note=error.localizedDescription}
+            let told=note, list=backups.list()
+            DispatchQueue.main.async {
+                guard let self=self else {return}
+                self.call("backupsIn",[list,self.gone.count])
+                if let told=told {self.call("toast",[told])}
+            }
+        }
+    }
+    // What the library's file holds, once SQLite has found it in order.
+    private func sound() throws -> Record {
+        guard catalog.sound(), let now=try catalog.load(), (try? Catalog.checked(now,repair:false)) != nil else {throw Backup.Problem("曲庫檢查失敗，沒有備份")}
+        return now
+    }
+    // The day's own copy, a while after LML was opened. Nothing is said when all is well.
+    private func dailySoon() {
+        DispatchQueue.main.asyncAfter(deadline:.now()+4) { [weak self] in self?.daily() }
+    }
+    private func daily() {
+        guard ready, triedToday != Backup.today() else {return}
+        triedToday=Backup.today()
+        do {
+            let now=try sound(), backups=self.backups
+            copying.async { [weak self] in
+                do {try backups.daily(now)} catch {
+                    let reason=error.localizedDescription
+                    DispatchQueue.main.async {self?.notCopied(reason)}
+                }
+            }
+        } catch {notCopied(error.localizedDescription)}
+    }
+    private func notCopied(_ reason:String) {call("toast",["曲庫備份失敗。"+reason])}
+    // file: the copy to go back to, or nil to begin a new library in place of a lost one.
+    private func restore(_ file:String?) {
+        do {
+            guard !downloads.running, !importing else {throw Backup.Problem("請先等候下載完成")}
+            guard file != nil || lost else {throw Backup.Problem("曲庫正常，不需要重新建立")}
+            var next:Record=["tracks":[Record](),"albums":[Record](),"playlists":[Record](),"singles":[String](),"artistCovers":[String:String]()]
+            if let file=file {
+                next=Backup.mend(try backups.read(file),lost ? nil : db,here()).library
+                // Whatever is being copied is done first.
+                if !lost && !tracks.isEmpty {
+                    let now=db, backups=self.backups
+                    try copying.sync {try backups.snap("before",Backup.keepBefore,now)}
+                }
+            }
+            let stamped=try Catalog.checked(next,repair:true)
+            if lost {catalog=try Catalog.renew(root,stamped)} else {try catalog.save(stamped)}
+            db=stamped
+        } catch {
+            call("toast",["未能還原。"+error.localizedDescription])
+            if lost {broken()} else {copies()}
+            return
+        }
+        lost=false
+        ready=true
+        let kept=Set(tracks.compactMap{$0["id"] as? String}).intersection(here())
+        order.removeAll{!kept.contains($0)}
+        original.removeAll{!kept.contains($0)}
+        if !current.isEmpty, !kept.contains(current) {
+            player?.stop()
+            player=nil
+            wanted=false
+            current=""
+            call("statusUpdate",["",false,0,0,random,loop])
+            nowPlaying()
+        }
+        call("libraryRestored",[file==nil ? "已建立新的曲庫" : "已還原曲庫",tracks.count-kept.count])
+        show()
+        fillQuality()
+    }
+    private func refetch(_ asked:[String]) {
+        guard !downloads.running, !importing else {return}
+        let songs=tracks.compactMap{song -> [String:String]? in
+            guard let id=song["id"] as? String, asked.contains(id), gone.contains(id), let link=Backup.source(song) else {return nil}
+            return ["id":id,"link":link]
+        }
+        guard !songs.isEmpty else {call("downloadProgress",["沒有可以重新下載的歌",true,false]);return}
+        let ids=songs.compactMap{$0["id"]}
+        downloads.start(["kind":"Singles","again":songs],root:root,notify:call) { [weak self] job in
+            guard let self=self else {return nil}
+            let fresh=try self.downloads.refill(job,ids:ids,into:self.db,root:self.root)
+            if !fresh.moved.isEmpty {
+                do {try self.save(fresh.library)} catch {
+                    for url in fresh.moved {try? FileManager.default.removeItem(at:url)}
+                    throw error
+                }
+            }
+            for id in ids {Backup.problems[id]=fresh.problems[id]}
+            let done=fresh.moved.count, bad=ids.count-done
+            if fresh.cancelled {return ("已取消，已完成 \(done) 首",false)}
+            // What could not be fetched again is listed with the reason.
+            if bad>0 {DispatchQueue.main.async {self.call("missingSongs",[])}}
+            return ("已重新下載 \(done) 首"+(bad>0 ? "，\(bad) 首無法下載" : ""),true)
+        }
     }
     // Songs from before 2.1.3 get their quality measured off the main thread, then saved once.
     private func fillQuality() {
         let todo=tracks.compactMap{t -> (String,URL)? in
-            guard t["quality"]==nil, let id=t["id"] as? String else {return nil}
+            guard t["quality"]==nil, let id=t["id"] as? String, !gone.contains(id) else {return nil}
             return (id,root.appendingPathComponent(t["file"] as? String ?? id))
         }
         guard !todo.isEmpty else {return}
@@ -220,7 +355,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         let stamped = try Catalog.checked(next, repair: false)
         try catalog.save(stamped)
         db = stamped
-        call("LML.update",[db,appVersion])
+        show()
     }
     private func status() {
         guard let p = player, ready, UIApplication.shared.applicationState == .active else { return }
@@ -270,7 +405,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
     }
     // With repeat off a finished queue keeps going: ten random songs, as on the home page.
     private func extend() -> Bool {
-        let pick=tracks.compactMap{$0["id"] as? String}.shuffled().prefix(10)
+        let pick=tracks.compactMap{$0["id"] as? String}.filter{!gone.contains($0)}.shuffled().prefix(10)
         var more=pick.filter{!order.contains($0)}
         if more.isEmpty {more=pick.filter{$0 != current}}
         order+=more
@@ -315,7 +450,8 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
             while importPaused && !importCancelled {try? await Task.sleep(nanoseconds:300_000_000)}
             if importCancelled {break}
             call("downloadProgress",["第 \(n+1)/\(urls.count) 個檔案 · 正在匯入 \(file.lastPathComponent)",false,false,100*n/urls.count])
-            let fresh=UUID().uuidString, output=root.appendingPathComponent(fresh)
+            let fresh=UUID().uuidString
+            var output=root.appendingPathComponent(fresh)
             var copied=false
             do {
                 let hash=try Player.sha256(file)
@@ -326,6 +462,12 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
                 if let i=list.firstIndex(where:{$0["sourceHash"] as? String == hash}), let key=list[i]["id"] as? String {
                     id=key
                     shared=true
+                    // The song's own file was gone.
+                    if !FileManager.default.fileExists(atPath:root.appendingPathComponent(key).path) {
+                        output=root.appendingPathComponent(key)
+                        try FileManager.default.copyItem(at:file,to:output)
+                        copied=true
+                    }
                     if kind=="Singles" && !chosenArtist.isEmpty {list[i]["artist"]=chosenArtist}
                 } else {
                     let audio=try AVAudioPlayer(contentsOf:file)
@@ -428,21 +570,49 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         return (await text(.commonKeyTitle),await text(.commonKeyArtist),await text(.commonKeyAlbumName))
     }
     func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage) {
-        guard ready, message.frameInfo.isMainFrame, message.frameInfo.request.url?.isFileURL == true,
-              let m=message.body as? Record,let action=m["action"] as? String else {return}
+        guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.isFileURL == true,
+              let m=message.body as? Record,let action=m["action"] as? String,
+              ready || (lost && ["backups","backupLook","backupDelete","restore","freshLibrary","openLink"].contains(action)) else {return}
         let id=m["id"] as? String ?? ""
         var next=db
         do {
             switch action {
             case "download":
                 downloads.start(m,root:root,notify:call) { [weak self] result in
-                    guard let self = self else {return}
+                    guard let self = self else {return nil}
                     let (next, moved) = try self.downloads.merge(result,request:m,into:self.db,root:self.root)
                     do { try self.save(next) } catch {
                         for url in moved { try? FileManager.default.removeItem(at:url) }
                         throw error
                     }
+                    return nil
                 }
+            case "backups":copies()
+            case "backupNow":
+                let now=try? sound(), backups=self.backups
+                copies("已備份曲庫") {
+                    guard let now=now else {throw Backup.Problem("曲庫檢查失敗，沒有備份")}
+                    try backups.make(true,now)
+                }
+            case "backupDelete":
+                let file=m["file"] as? String ?? "", backups=self.backups
+                copies("已刪除備份") {try backups.delete(file)}
+            case "backupLook":
+                let file=m["file"] as? String ?? "", now=lost ? nil : db, have=here(), backups=self.backups
+                copying.async { [weak self] in
+                    do {
+                        let look=try backups.look(file,now,have)
+                        DispatchQueue.main.async {self?.call("backupLooked",[file,look])}
+                    } catch {
+                        DispatchQueue.main.async {self?.copies {throw error}}
+                    }
+                }
+            case "restore":restore(m["file"] as? String ?? "")
+            case "freshLibrary":restore(nil)
+            case "missingSongs":call("missingSongsIn",[Backup.missing(db,here())])
+            case "refetch":
+                let ids=try JSONSerialization.jsonObject(with:Data((m["value"] as? String ?? "").utf8)) as? [String]
+                refetch(ids ?? [])
             case "importFiles":
                 guard !importing else {break}
                 guard !picked.isEmpty else {call("downloadProgress",["請先選擇檔案",true,false]);break}
@@ -557,6 +727,6 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
                 window?.rootViewController?.present(UIDocumentPickerViewController(forExporting:[url]),animated:true)
             default:break
             }
-        } catch {call("toast",["操作未完成，請檢查儲存空間"]);call("LML.update",[db,appVersion])}
+        } catch {call("toast",["操作未完成，請檢查儲存空間"]);show()}
     }
 }

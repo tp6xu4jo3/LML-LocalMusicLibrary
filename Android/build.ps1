@@ -39,7 +39,8 @@ try {
      # LML.apk is what the desktop's USB update sends to phones; the other one is for the release.
      $about=([xml](Get-Content AndroidManifest.xml -Raw)).manifest
      Copy-Item "$dir/LML.apk" LML.apk -Force
-     Copy-Item "$dir/LML.apk" "build/LML-$($about.versionName.TrimStart('v')).apk" -Force
+     New-Item -ItemType Directory ../release -Force | Out-Null
+     Copy-Item "$dir/LML.apk" "../release/LML-$($about.versionName.TrimStart('v')).apk" -Force
      @{code=[int]$about.versionCode} | ConvertTo-Json | Set-Content version.json
 } finally {
     Remove-Item Env:LML_PASS -ErrorAction SilentlyContinue
