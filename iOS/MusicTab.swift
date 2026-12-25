@@ -1,4 +1,5 @@
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import WebKit
 
 // Holds LML's page and, below it, the music sites. Touches below the header go through to the site.
@@ -9,6 +10,19 @@ final class Pane: UIView {
             return site.hitTest(convert(point, to: site), with: event)
         }
         return super.hitTest(point, with: event)
+    }
+}
+
+// Tells when a finger leaves LML's page. It takes no touch and stands in no other gesture's way.
+final class Lifted: UIGestureRecognizer {
+    var then: (() -> Void)?
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { leave() }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { leave() }
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+    private func leave() {
+        then?()
+        state = .failed
     }
 }
 
@@ -48,7 +62,8 @@ final class MusicTab: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var shown: Site?
     // The site that started last.
     private weak var last: Site?
-    private var open = false, covered = false, front = true
+    private var open = false, covered = false, front = true, asking = false
+    private var questions = 0
     // Header height in points, as the page measured it.
     private var top: CGFloat = 0
     // The short list of sites below the button: its touches stay with LML.
@@ -63,6 +78,12 @@ final class MusicTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         self.started = started
         super.init()
         pane.tab = self
+        let lifted = Lifted()
+        lifted.cancelsTouchesInView = false
+        lifted.delaysTouchesEnded = false
+        // A moment later, so that the page has been sent the touch itself first.
+        lifted.then = { [weak self] in DispatchQueue.main.async { [weak self] in self?.touched() } }
+        page.addGestureRecognizer(lifted)
     }
     private func tell(_ function: String, _ args: [Any], then: (() -> Void)? = nil) {
         guard let data = try? JSONSerialization.data(withJSONObject: args) else { return }
@@ -88,12 +109,31 @@ final class MusicTab: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     // ---- The tab.
     func takesTouch(_ point: CGPoint) -> Bool {
-        open && shown?.ready == true && !covered && point.y >= top && pane.bounds.contains(point) && !hole.contains(point)
+        open && shown?.ready == true && !covered && !asking && point.y >= top && pane.bounds.contains(point) && !hole.contains(point)
+    }
+    // A finger left LML's page and may have opened a window there. The page can take a moment to say so;
+    // until it has caught up the next touch is not given to the site.
+    private func touched() {
+        guard open else { return }
+        questions += 1
+        asking = true
+        let question = questions
+        page.evaluateJavaScript("0") { [weak self] _, _ in self?.answered(question) }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            self?.answered(question)
+        }
+    }
+    private func answered(_ question: Int) {
+        if question == questions { asking = false }
     }
     // An LML window is open over the site, or closed again.
     func cover(_ on: Bool) {
         covered = on
-        if on { shown?.view?.endEditing(true) }
+        guard on else { return }
+        // The short list, if there was one, has made way for the window.
+        hole = .null
+        shown?.view?.endEditing(true)
     }
     func keep(_ left: CGFloat, _ top: CGFloat, _ right: CGFloat, _ bottom: CGFloat) {
         hole = right > left && bottom > top ? CGRect(x: left, y: top, width: right - left, height: bottom - top) : .null
@@ -121,21 +161,29 @@ final class MusicTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         tell("musicReady", [site.ready])
         // Both halves start together, once the page has the news.
-        tell("musicShown", [true, id]) { [weak self] in
-            guard let self = self, self.open, self.shown === site else { return }
-            if let old = old { self.slide(old, -self.pane.bounds.width) }
-            self.slide(site, 0)
-        }
+        tell("musicShown", [true, id]) { [weak self] in self?.settle() }
     }
     func hide() {
         guard open else { return }
         open = false
         hole = .null
-        let site = shown
-        site?.view?.endEditing(true)
-        tell("musicShown", [false]) { [weak self] in
-            guard let self = self, !self.open, let site = site else { return }
-            self.slide(site, self.pane.bounds.width)
+        shown?.view?.endEditing(true)
+        tell("musicShown", [false]) { [weak self] in self?.settle() }
+    }
+    // The chosen site slides in and every other one that is in place slides out. Goes by what is
+    // wanted now, so a site that was passed over by a quick second choice is not left on the screen.
+    private func settle() {
+        let width = pane.bounds.width
+        for site in sites.values {
+            guard let view = site.view, !view.isHidden else { continue }
+            let x = view.transform.tx
+            if open && site === shown {
+                if x != 0 { slide(site, 0) }
+            } else if x == 0 {
+                slide(site, open ? -width : width)
+            } else {
+                slide(site, x)
+            }
         }
     }
     private func slide(_ site: Site, _ x: CGFloat) {
@@ -216,7 +264,7 @@ final class MusicTab: NSObject, WKNavigationDelegate, WKUIDelegate {
             hole = .null
             if open {
                 open = false
-                tell("musicShown", [false])
+                tell("musicShown", [false]) { [weak self] in self?.settle() }
             }
         }
         old?.navigationDelegate = nil

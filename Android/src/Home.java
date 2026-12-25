@@ -115,7 +115,9 @@ public class Home extends Activity {
       // In a music site's tab, touches outside LML's own parts fall to the site below.
       public boolean onTouchEvent(MotionEvent e) {
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN && music.takesTouch(e.getX(), e.getY())) return false;
-        return super.onTouchEvent(e);
+        boolean taken = super.onTouchEvent(e);
+        if (e.getActionMasked() == MotionEvent.ACTION_UP) music.touched();
+        return taken;
       }
     };
     web.setBackgroundColor(0xff0a0b0e);

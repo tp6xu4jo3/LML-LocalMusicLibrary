@@ -1058,6 +1058,95 @@ function options(anchor, ids, inQueue = false, fromRow = false) {
   }
   actionPopup(anchor, items)
 }
+// ---- The buttons of the header and of its list of sites. Their press is always seen in full, however
+// short the tap is, with the desktop's measures. A finger counts from where it lands and leaves: the
+// browser's own click leaves out the tap after a quick slide (taken for one that stops a page's
+// scrolling) and one that moved a little.
+const PRESS_IN = 80,
+  PRESS_OUT = 150
+let press = null,
+  finger = null,
+  // The last finger that was counted here, until the next one lands.
+  fingerDone = null
+const counted = new Set()
+const pressLeft = () => (press ? Math.max(0, press.at + PRESS_IN - performance.now()) : 0)
+// The list's buttons are found by their place, not by how far the list has been drawn open.
+function pressedAt(x, y) {
+  const pop = !modal.open && $('.sitePopup')
+  for (const b of pop ? pop.querySelectorAll('button') : []) {
+    const left = x - pop.offsetLeft - pop.clientLeft - b.offsetLeft,
+      top = y - pop.offsetTop - pop.clientTop + pop.scrollTop - b.offsetTop
+    if (left >= 0 && left < b.offsetWidth && top >= 0 && top < b.offsetHeight) return b
+  }
+  return document.elementFromPoint(x, y)?.closest('header button,header .brand')
+}
+function endPress() {
+  if (!press || press.ended) return
+  const { button, small, held } = press
+  press.ended = true
+  setTimeout(() => {
+    button.animate([{ transform: small }, {}], { duration: PRESS_OUT, easing: 'ease-out' })
+    held.cancel()
+  }, pressLeft())
+}
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (!e.isPrimary) return
+    fingerDone = null
+    const button = !e.button && pressedAt(e.clientX, e.clientY)
+    finger = button && e.pointerType !== 'mouse' ? { id: e.pointerId, button } : null
+    if (!button) return
+    endPress()
+    // As many pixels on the small round buttons as on the wide ones, or it could not be seen there.
+    const small = 'scale(' + (1 - 3.4 / button.offsetWidth) + ')'
+    press = { button, small, at: performance.now(), held: button.animate({ transform: small }, { duration: PRESS_IN, easing: 'ease-out', fill: 'forwards' }) }
+  },
+  true,
+)
+document.addEventListener(
+  'pointerup',
+  (e) => {
+    endPress()
+    if (e.pointerId !== finger?.id) return
+    const { button } = finger
+    finger = null
+    counted.add(e.pointerId)
+    fingerDone = { x: e.clientX, y: e.clientY, at: performance.now() }
+    // What the button does can cover it or hold the screen, so its press goes first.
+    // The header may be drawn anew under the finger, or before its button has been seen pressed.
+    const found = () => {
+      const now = pressedAt(e.clientX, e.clientY)
+      return now?.dataset.a === button.dataset.a && now?.dataset.v === button.dataset.v && now
+    }
+    const now = !listHeld && found()
+    if (now) setTimeout(() => ((!now.isConnected && found()) || now).click(), pressLeft())
+  },
+  true,
+)
+document.addEventListener(
+  'pointercancel',
+  () => {
+    endPress()
+    finger = null
+  },
+  true,
+)
+window.addEventListener('blur', endPress)
+// The browser's click for a finger that was already counted. It can come late, after another finger
+// landed, but tells which one it is for; where it does not, only a click at once at that place is one.
+window.addEventListener(
+  'click',
+  (e) => {
+    if (!e.isTrusted || !e.detail) return
+    const near =
+      fingerDone && performance.now() - fingerDone.at < 1000 && Math.hypot(e.clientX - fingerDone.x, e.clientY - fingerDone.y) <= 12
+    if (!near && !counted.has(e.pointerId)) return
+    e.stopImmediatePropagation()
+    e.preventDefault()
+  },
+  true,
+)
 document.onclick = (e) => {
   if (performance.now() < blockClick) return
   const pin = e.target.closest('.pinCard')

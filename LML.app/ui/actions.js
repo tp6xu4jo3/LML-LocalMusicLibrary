@@ -737,8 +737,42 @@ document.onclick = (e) => {
   // On the cover only a plain click counts, not a drag or a long press.
   if (el?.dataset.a === 'coverToggle' && (e.timeStamp - pressed.at > 500 || Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 7)) return
   if (!el && stage.contains(e.target) && !e.target.closest('img,button,.verses')) stage.classList.toggle('artHidden')
-  if (el) action(el.dataset.a, +el.dataset.v, el)
+  if (el) afterPress(el, () => action(el.dataset.a, +el.dataset.v, el))
 }
+// ---- The buttons of the header and of its list of sites always show their press in full, however
+// short the click is, and before what it does covers or hides them.
+const pressIn = 80,
+  pressOut = 150
+let press = null
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    const button = !e.button && e.target.closest('header button,.sitePopup button')
+    if (!button) return
+    endPress()
+    // As many pixels on the small round buttons as on the wide ones, or it could not be seen there.
+    const small = 'scale(' + (1 - 3.4 / button.offsetWidth) + ')'
+    press = { button, small, at: performance.now(), held: button.animate({ transform: small }, { duration: pressIn, easing: 'ease-out', fill: 'forwards' }) }
+  },
+  true,
+)
+const pressLeft = (button) => (press?.button === button ? Math.max(0, press.at + pressIn - performance.now()) : 0)
+function afterPress(button, run) {
+  const wait = pressLeft(button)
+  if (wait) setTimeout(run, wait)
+  else run()
+}
+function endPress() {
+  if (!press || press.ended) return
+  const { button, small, held } = press
+  press.ended = true
+  setTimeout(() => {
+    button.animate([{ transform: small }, {}], { duration: pressOut, easing: 'ease-out' })
+    held.cancel()
+  }, pressLeft(button))
+}
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, endPress, true)
+window.addEventListener('blur', endPress)
 $('.brand').onclick = () => go('home')
 $('header').onmousedown = (e) => {
   if (e.target.tagName === 'HEADER' && !e.button) send(e.detail === 2 ? 'max' : 'drag')

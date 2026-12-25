@@ -849,11 +849,18 @@ main img {
   border-radius: 50%;
   background: #ffffff10;
 }
-/* Sliding down from it opens the list of sites, so the page must not take that touch. */
-#tools .music {
+/* Sliding down from the music button opens the list of sites, so the page must not take that touch. */
+header {
   touch-action: none;
 }
-#tools .music > * {
+/* Holding a button there opens no menu for its text or picture. */
+header,
+.sitePopup {
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* A new picture in a button does not take the finger's place from it. */
+:is(#tools, .sitePopup) button > * {
   pointer-events: none;
 }
 /* Drawn like the download button beside it: the same rim, colour, size and line. */
@@ -882,7 +889,8 @@ main img {
 }
 /* The search page: its field takes the place of the header's button. */
 .searching:not(.inMusic) #tools [data-a='search'] {
-  display: none;
+  /* Not at once: its press is still seen. */
+  visibility: hidden;
 }
 .searchBar {
   position: sticky;

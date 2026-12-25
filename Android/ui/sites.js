@@ -42,19 +42,18 @@ function wantIcons(fetch = false) {
   send('siteIcons', { hosts: [...new Set(siteList.map(hostOf))], fetch })
 }
 function siteIconKept(host, file) {
+  if (siteIcons[host] === file) return
   siteIcons[host] = file
-  for (const el of $$('.siteMark')) if (el.dataset.host === host) el.outerHTML = siteMark(siteById(el.dataset.site))
+  for (const el of $$('.siteMark')) if (el.dataset.host === host) el.innerHTML = siteFace(siteById(el.dataset.site))
   placeSites()
 }
 // A site's own icon, or its name until there is one.
-function siteMark(s) {
-  if (!s) return ''
-  const file = siteIcons[hostOf(s)]
-  return (
-    '<span class="siteMark" data-site="' + esc(s.id) + '" data-host="' + esc(hostOf(s)) + '">' +
-    (file ? '<img draggable="false" alt="" src="' + esc(file) + '">' : '<span>' + esc(s.name) + '</span>') + '</span>'
-  )
+function siteFace(s) {
+  const file = s && siteIcons[hostOf(s)]
+  return file ? '<img draggable="false" alt="" src="' + esc(file) + '">' : '<span>' + esc(s?.name || '') + '</span>'
 }
+const siteMark = (s) =>
+  s ? '<span class="siteMark" data-site="' + esc(s.id) + '" data-host="' + esc(hostOf(s)) + '">' + siteFace(s) + '</span>' : ''
 
 // ---- The tab and its button.
 const musicTop = () => Math.round($('header').getBoundingClientRect().height * devicePixelRatio)
@@ -78,17 +77,24 @@ function paintMusicButton() {
 }
 // The site form shared with the desktop repaints the button under this name.
 const nameMusicButton = paintMusicButton
+// The site asked for last: the one shown, or on its way.
+let headed = ''
 function switchMusic(on = !inMusic, id = '') {
   const show = (...a) => (manySites ? LML.site(...a) : LML.music(a[0], a[1]))
-  if (!on) return inMusic && show(false, musicTop(), '', '')
+  if (!on) {
+    if (inMusic || headed) show(false, musicTop(), '', '')
+    headed = ''
+    return
+  }
   const s = siteById(id) || homeSite()
-  if (inMusic && openSite === s.id) return
+  if (inMusic && openSite === s.id && headed === s.id) return
+  headed = s.id
   placeMusicWait(s.name)
   show(true, musicTop(), s.id, s.url)
 }
 let tapped = false
 function pressMusic() {
-  if (performance.now() - listUsed < 450) return
+  if (listHeld) return
   if (openList()) return hideSites()
   tapped = !inMusic
   switchMusic()
@@ -96,14 +102,14 @@ function pressMusic() {
 // The app says when the slide starts, so both halves move together.
 function musicShown(on, id = 'ytm') {
   inMusic = on
-  openSite = on ? id : ''
+  openSite = headed = on ? id : ''
   if (on) placeMusicWait(siteById(id)?.name)
   if (on) document.activeElement?.blur()
   document.body.classList.add('seeThrough')
   document.body.classList.toggle('inMusic', on)
   for (const part of $$('main,footer,#stage,.selectionTools')) part.inert = on
   if (!on) {
-    sitePop()?.remove()
+    hideSites()
     // The search was opened from the tab: only now can its field take the keyboard.
     const field = route === 'results' && !subject && page.querySelector('.searchBar input')
     if (field) {
@@ -112,7 +118,7 @@ function musicShown(on, id = 'ytm') {
     }
   }
   // A tap that opens the tab shows for a moment where else it could lead.
-  if (on && tapped && manySites && siteList.length > 1) showSites(true)
+  if (on && tapped && manySites && siteList.length > 1 && !openList()) showSites(true)
   tapped = false
   paintMusicButton()
   markOpenSite()
@@ -152,8 +158,15 @@ if (hasTab) {
 // icon chooses nothing: a site is opened by a tap of its own.
 let peekTimer,
   listPress = null,
-  listUsed = -Infinity
+  // The press that opened the list does nothing more when it ends.
+  listHeld = false
 const sitePop = () => $('.sitePopup')
+function onSites(e) {
+  const pop = sitePop(),
+    x = e.clientX - pop?.offsetLeft,
+    y = e.clientY - pop?.offsetTop
+  return x >= 0 && y >= 0 && x < pop.offsetWidth && y < pop.offsetHeight
+}
 const markOpenSite = () => $$('.sitePopup button').forEach((b) => b.classList.toggle('here', b.dataset.v === openSite))
 function showSites(peek = false) {
   clearTimeout(peekTimer)
@@ -168,6 +181,8 @@ function showSites(peek = false) {
       .map((s) => '<button role="menuitem" data-v="' + esc(s.id) + '" aria-label="' + esc(s.name) + '">' + siteMark(s) + '</button>')
       .join('')
   document.body.append(pop)
+  // A finger that moves a little on its button scrolls nothing.
+  if (pop.scrollHeight <= pop.clientHeight) pop.style.touchAction = 'none'
   placeSites()
   markOpenSite()
   paintMusicButton()
@@ -197,27 +212,33 @@ function hideSites() {
   clearTimeout(peekTimer)
   const pop = sitePop()
   if (!pop || pop.matches('.leaving')) return
-  if (pop.matches('.peek')) LML.siteHole(0, 0, 0, 0)
-  // Sliding away, it no longer counts as open.
+  const gone = () => {
+    if (!pop.isConnected) return
+    pop.remove()
+    if (!sitePop()) LML.siteHole(0, 0, 0, 0)
+  }
+  // Sliding away, it no longer counts as open, but a tap that still meets it is not lost to the site.
   pop.classList.add('peek', 'leaving')
-  pop.inert = true
-  pop.onanimationend = () => pop.remove()
-  setTimeout(() => pop.remove(), 700)
+  pop.onanimationend = gone
+  setTimeout(gone, 700)
   paintMusicButton()
 }
 function pickSite(id) {
-  hideSites()
   switchMusic(!!id, id)
+  // The list stays until the button's press has been seen.
+  clearTimeout(peekTimer)
+  peekTimer = setTimeout(hideSites, PRESS_OUT)
 }
 if (manySites) {
   const open = (p) => {
     clearTimeout(p.timer)
-    p.open = true
+    p.open = listHeld = true
     showSites()
   }
   document.addEventListener('pointerdown', (e) => {
     const on = e.target.closest('#tools .music')
-    if (openList() && !on && !e.target.closest('.sitePopup')) hideSites()
+    listHeld = false
+    if (openList() && !on && !onSites(e)) hideSites()
     if (!on || openList() || !e.isPrimary) return
     const p = (listPress = { id: e.pointerId, y: e.clientY, open: false })
     p.timer = setTimeout(() => listPress === p && open(p), 420)
@@ -232,7 +253,8 @@ if (manySites) {
     if (!p || e.pointerId !== p.id) return
     clearTimeout(p.timer)
     listPress = null
-    if (p.open) listUsed = performance.now()
+    // A click of the same press comes at once.
+    if (p.open) setTimeout(() => (listHeld = false), 50)
   })
   document.addEventListener('pointercancel', (e) => {
     if (e.pointerId !== listPress?.id) return

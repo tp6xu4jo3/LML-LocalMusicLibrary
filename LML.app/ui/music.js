@@ -103,10 +103,12 @@ function showSites() {
   pop.onpointerleave = hideSites
   pop.onclick = (e) => {
     e.stopPropagation()
-    const id = e.target.closest('button')?.dataset.v
-    if (!id) return
-    pop.remove()
-    switchMusic(true, id)
+    const button = e.target.closest('button')
+    if (!button) return
+    switchMusic(true, button.dataset.v)
+    // The list stays until the button's press has been seen.
+    const wait = pressLeft(button)
+    setTimeout(() => pop.remove(), e.detail ? wait + pressOut : 0)
   }
 }
 function hideSites() {

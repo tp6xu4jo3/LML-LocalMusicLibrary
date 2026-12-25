@@ -57,7 +57,8 @@ final class MusicTab {
   final Handler handler = new Handler(Looper.getMainLooper());
   final Map<String, Site> sites = new LinkedHashMap<>();
   Site shown;
-  boolean open, covered, front;
+  boolean open, covered, front, asking;
+  int questions;
   // Header height in pixels, as the page measured it.
   int top;
   // The short list of sites below the button: its touches stay with LML.
@@ -101,7 +102,21 @@ final class MusicTab {
 
   // ---- The tab.
   boolean takesTouch(float x, float y) {
-    return open && shown != null && shown.ready && !covered && y >= top && !hole.contains((int) x, (int) y);
+    return open && shown != null && shown.ready && !covered && !asking && y >= top && !hole.contains((int) x, (int) y);
+  }
+
+  // A finger left LML's page and may have opened a window there. While a site loads the page can take
+  // a moment to say so; until it has caught up the next touch is not given to the site.
+  void touched() {
+    if (!open) return;
+    int ask = ++questions;
+    asking = true;
+    home.web.evaluateJavascript("0", v -> answered(ask));
+    handler.postDelayed(() -> answered(ask), 2000);
+  }
+
+  void answered(int ask) {
+    if (ask == questions) asking = false;
   }
 
   // An LML window is open over the site, or closed again.

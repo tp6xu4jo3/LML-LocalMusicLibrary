@@ -27,9 +27,31 @@ const LML = {
   },
   musicCover(on){this.send('musicCover',JSON.stringify({on}))},
   musicBack(){this.send('musicBack')},
+  // Called by the app: only then does iOS bring the keyboard for a field that the page chose itself.
+  keyboard(){
+    const field=ownField
+    ownField=null
+    if(!field?.isConnected||modal.contains(field)!==modal.open)return
+    ownClick=false
+    field.blur()
+    field.focus()
+  },
   cover(name){return name?.startsWith('data:image/jpeg;base64,') ? name : null},
   update(library,version){
     receive(library,undefined,undefined,version)
     focusMotion(true)
   }
 }
+
+// The page clicks the header's buttons itself, a moment after the finger has left (mobile.js). To iOS
+// that is no touch, so a field that takes the focus then, the search field, gets no keyboard.
+let ownClick=false,ownField=null
+document.addEventListener('click',e=>{
+  ownClick=!e.isTrusted
+  if(ownClick)setTimeout(()=>ownClick=false)
+},true)
+document.addEventListener('focusin',e=>{
+  if(!ownClick||!e.target.matches('input,textarea'))return
+  ownField=e.target
+  LML.send('keyboard')
+})

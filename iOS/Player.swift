@@ -37,6 +37,9 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
         config.userContentController.add(self, name: "player")
         view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
+        // The page scrolls inside itself. Without this, sliding down from a header button pulls the whole
+        // page along, and the next tap may only stop it as it springs back.
+        view.scrollView.bounces = false
         let host = UIViewController()
         host.view.backgroundColor = .black
         let pane = Pane()
@@ -478,6 +481,7 @@ final class Player: UIResponder, UIApplicationDelegate, WKScriptMessageHandler, 
             case "siteIcons":music.icons(m["hosts"] as? [String] ?? [],m["fetch"] as? Bool ?? false)
             case "musicCover":music.cover(m["on"] as? Bool ?? false)
             case "musicBack":music.back()
+            case "keyboard":view.evaluateJavaScript("LML.keyboard()",completionHandler:nil)
             case "visual":
                 visual=m["on"] as? Bool ?? false
                 analyze()
